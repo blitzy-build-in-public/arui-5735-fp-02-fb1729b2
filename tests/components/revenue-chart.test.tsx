@@ -123,16 +123,24 @@ describe('RevenueChart', () => {
     },
   );
 
-  it('still names a figure rendered from a single bucket', () => {
-    render(<RevenueChart data={SINGLE_DAY_SERIES} days={1} />);
+  it.each([{ suppliedDays: 1 }, { suppliedDays: undefined }])(
+    'still names a figure rendered from a single bucket when the days prop is $suppliedDays',
+    ({ suppliedDays }) => {
+      render(<RevenueChart data={SINGLE_DAY_SERIES} days={suppliedDays} />);
 
-    const figure = getChartFigure();
-    const captionText = figureCaptionText(figure);
+      const figure = getChartFigure();
+      const captionText = figureCaptionText(figure);
 
-    expect(figure).toHaveAccessibleName(/\S/);
-    expect(captionText).toContain(formatCents(SINGLE_DAY_TOTAL_CENTS));
-    expect(captionText).toContain('last 1 day');
-  });
+      expect(figure).toHaveAccessibleName(/\S/);
+      expect(captionText).toContain(formatCents(SINGLE_DAY_TOTAL_CENTS));
+      // A one-day range takes the singular noun in the caption and in the accessible name alike,
+      // whether the range came from the prop or from the single bucket's own length.
+      expect(captionText).toContain('last 1 day,');
+      expect(captionText).not.toContain('last 1 days');
+      expect(figure).toHaveAccessibleName(/last 1 day,/);
+      expect(figure).not.toHaveAccessibleName(/last 1 days/);
+    },
+  );
 
   it('shows the empty state instead of a chart when the series holds no buckets', () => {
     render(<RevenueChart data={[]} days={30} />);

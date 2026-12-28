@@ -71,7 +71,10 @@ export function RevenueChart({ data, days, className }: RevenueChartProps): Reac
   // Plain integer addition of already-persisted cent buckets, for the caption text only: it never
   // feeds the chart data or any computed amount, and the pricing module owns every money figure.
   const totalCents = data.reduce((sum, bucket) => sum + bucket.revenueCents, 0);
-  const caption = `Daily revenue over the last ${rangeDays} days, total ${formatCents(totalCents)}`;
+  // Keyed on the resolved range, not on the `days` prop: a caller that omits `days` for a
+  // single-bucket series still describes a one-day range and needs the singular noun.
+  const rangeNoun = rangeDays === 1 ? 'day' : 'days';
+  const caption = `Daily revenue over the last ${rangeDays} ${rangeNoun}, total ${formatCents(totalCents)}`;
   // A month-long series shows roughly eight labels; a short one shows every day.
   const tickInterval = data.length > 12 ? Math.ceil(data.length / 8) - 1 : 0;
 
