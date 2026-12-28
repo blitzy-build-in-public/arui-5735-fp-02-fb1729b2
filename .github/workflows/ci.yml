@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: marketplace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/marketplace?schema=public&connection_limit=1
+      # tests/support/db.ts deliberately carries no connection_limit: the stock-contention suite
+      # opens two overlapping transactions, which a single pooled connection would serialise.
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/marketplace_test?schema=public
+      # Demo credentials from README.md's seeded-accounts section; never reuse them outside CI.
+      ADMIN_EMAIL: admin@example.com
+      ADMIN_PASSWORD: "Password123!"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # tests/support/db.ts connects to TEST_DATABASE_URL, which the service container's POSTGRES_DB does not create.
+      - name: Create test database
+        run: docker exec ${{ job.services.postgres.id }} psql -U postgres -d postgres -c 'CREATE DATABASE marketplace_test;'
+
+      - name: Generate Prisma client
+        run: npm run prisma:generate
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      # tests/support/db.ts expects the integration schema to come from a migrate deploy against TEST_DATABASE_URL.
+      - name: Apply migrations to test database
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npx prisma migrate deploy
+
+      - name: Seed database
+        run: npm run prisma:seed
+
+      - run: npm run lint
+
+      - run: npm run typecheck
+
+      - run: npm run test:coverage

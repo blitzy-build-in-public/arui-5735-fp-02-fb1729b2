@@ -43,14 +43,17 @@ const SEARCH_PRODUCT_SELECT = {
   shop: { select: { name: true, slug: true } },
   // Only the leading photo: the card shows one thumbnail and the gallery lives on the product page.
   images: { select: { url: true, altText: true }, orderBy: { position: 'asc' }, take: 1 },
+  // Inventory lives on the variants (R2), so the card's stock badge reads the persisted counts
+  // instead of assuming availability: a product whose every variant sits at zero is sold out.
+  variants: { select: { stock: true } },
 } satisfies Prisma.ProductSelect;
 
 /** One row as Prisma returns it under {@link SEARCH_PRODUCT_SELECT}. */
 type SearchProductRow = Prisma.ProductGetPayload<{ select: typeof SEARCH_PRODUCT_SELECT }>;
 
 /**
- * One search result: the product card's fields with the leading image flattened onto the row and
- * the shop reduced to the two columns a card links with.
+ * One search result: the product card's fields with the leading image flattened onto the row, the
+ * shop reduced to the two columns a card links with, and inventory folded into one boolean.
  */
 export type SearchProductItem = {
   id: string;
@@ -62,6 +65,7 @@ export type SearchProductItem = {
   ratingCount: number;
   imageUrl: string | null;
   imageAlt: string | null;
+  inStock: boolean;
   shop: { name: string; slug: string };
 };
 
@@ -212,7 +216,10 @@ function normalizePage(page: number): number {
   return wholePage >= 1 ? wholePage : 1;
 }
 
-/** Flattens one selected row into the card-shaped result, taking the leading image's fields. */
+/**
+ * Flattens one selected row into the card-shaped result, taking the leading image's fields and
+ * reading availability from the variant stocks: any unit on hand makes the card in stock.
+ */
 function toSearchProductItem(row: SearchProductRow): SearchProductItem {
   const primaryImage = row.images[0];
   return {
@@ -225,6 +232,7 @@ function toSearchProductItem(row: SearchProductRow): SearchProductItem {
     ratingCount: row.ratingCount,
     imageUrl: primaryImage?.url ?? null,
     imageAlt: primaryImage?.altText ?? null,
+    inStock: row.variants.some((variant) => variant.stock > 0),
     shop: { name: row.shop.name, slug: row.shop.slug },
   };
 }

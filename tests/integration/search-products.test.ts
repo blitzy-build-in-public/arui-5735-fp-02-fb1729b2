@@ -251,6 +251,7 @@ describe('row shape', () => {
       ratingCount: 0,
       imageUrl: null,
       imageAlt: null,
+      inStock: false,
       shop: { name: shop.name, slug: shop.slug },
     });
     expect(at(result.items, 1)).toEqual({
@@ -263,6 +264,7 @@ describe('row shape', () => {
       ratingCount: 7,
       imageUrl: 'https://res.cloudinary.com/placeholder-cloud/image/upload/v1/shape-front.jpg',
       imageAlt: 'Front view',
+      inStock: false,
       shop: { name: shop.name, slug: shop.slug },
     });
   });
