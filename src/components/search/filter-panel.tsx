@@ -1,0 +1,147 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import type { FormEvent, ReactElement } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Card, CardBody } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { cn } from '@/lib/cn';
+import { SHIPPING_SPEED_OPTIONS } from '@/lib/constants';
+import type { SearchParams } from '@/lib/validations/search';
+
+/** Props of {@link FilterPanel}: the categories to offer, the current search params and a class override. */
+export type FilterPanelProps = {
+  /** Categories offered in the Category select: the option value is the slug the search filter matches. */
+  categories: { id: string; name: string; slug: string }[];
+  /** Current search params supplied by the `/search` page; the page, not this form, owns their state. */
+  params: SearchParams;
+  /** Caller class list for the `Card` wrapper, appended last so it can override layout utilities. */
+  className?: string;
+};
+
+/** Query keys the filter form submits, in the order the controls render. */
+const FILTER_KEYS = ['category', 'minPrice', 'maxPrice', 'minRating', 'shippingSpeed', 'location'] as const;
+
+/** Search filter form that pushes the chosen filters to /search as URL search params. */
+export function FilterPanel({ categories, params, className }: FilterPanelProps): ReactElement {
+  const router = useRouter();
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const next = new URLSearchParams();
+    for (const key of FILTER_KEYS) {
+      const raw = data.get(key);
+      const value = typeof raw === 'string' ? raw.trim() : '';
+      if (value !== '') next.set(key, value);
+    }
+    if (params.q) next.set('q', params.q);
+    next.set('sort', params.sort);
+    const query = next.toString();
+    router.push(query ? `/search?${query}` : '/search');
+  }
+
+  const resetQuery = new URLSearchParams();
+  if (params.q) resetQuery.set('q', params.q);
+  const resetSearch = resetQuery.toString();
+  const resetHref = resetSearch ? `/search?${resetSearch}` : '/search';
+
+  return (
+    <Card className={cn(className)}>
+      <CardBody>
+        <form
+          key={JSON.stringify(params)}
+          onSubmit={handleSubmit}
+          aria-label="Filter search results"
+          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          <Select
+            id="filter-category"
+            name="category"
+            label="Category"
+            defaultValue={params.category ?? ''}
+          >
+            <option value="">Any</option>
+            {categories.map((category) => (
+              <option key={category.id} value={category.slug}>
+                {category.name}
+              </option>
+            ))}
+          </Select>
+
+          <Input
+            id="filter-min-price"
+            name="minPrice"
+            type="number"
+            inputMode="decimal"
+            step="0.01"
+            min={0}
+            label="Minimum price"
+            placeholder="0"
+            defaultValue={
+              params.minPriceCents !== undefined ? String(params.minPriceCents / 100) : ''
+            }
+          />
+
+          <Input
+            id="filter-max-price"
+            name="maxPrice"
+            type="number"
+            inputMode="decimal"
+            step="0.01"
+            min={0}
+            label="Maximum price"
+            placeholder="250"
+            defaultValue={
+              params.maxPriceCents !== undefined ? String(params.maxPriceCents / 100) : ''
+            }
+          />
+
+          <Select
+            id="filter-min-rating"
+            name="minRating"
+            label="Minimum rating"
+            defaultValue={params.minRating !== undefined ? String(params.minRating) : ''}
+          >
+            <option value="">Any</option>
+            <option value="3">3 stars</option>
+            <option value="4">4 stars</option>
+            <option value="5">5 stars</option>
+          </Select>
+
+          <Select
+            id="filter-shipping-speed"
+            name="shippingSpeed"
+            label="Shipping speed"
+            defaultValue={params.shippingSpeed ?? ''}
+          >
+            <option value="">Any</option>
+            {SHIPPING_SPEED_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+
+          <Input
+            id="filter-location"
+            name="location"
+            label="Location"
+            placeholder="City, region or country"
+            defaultValue={params.location ?? ''}
+          />
+
+          <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
+            <Button variant="secondary" asChild>
+              <Link href={resetHref}>Reset</Link>
+            </Button>
+            <Button type="submit">Apply filters</Button>
+          </div>
+        </form>
+      </CardBody>
+    </Card>
+  );
+}
