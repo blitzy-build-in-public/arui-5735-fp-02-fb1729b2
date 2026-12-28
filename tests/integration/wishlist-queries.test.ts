@@ -2,9 +2,10 @@
 //
 // The module joins each saved row to the live catalogue — price, status, rating, primary image,
 // stock and shop — so the assertions run against PostgreSQL: the ordering (including the `id`
-// tie-break), the image ordering and the variant stock sum are behaviours of the query, not of
-// any code a mock could stand in for. Every row this suite writes carries its own unique token,
-// so the assertions stay scoped to the data it created while sibling suites share the database.
+// tie-break), the image ordering, the variant stock sum and the skip/take window are behaviours
+// of the query, not of any code a mock could stand in for. Every row this suite writes carries
+// its own unique token, so the assertions stay scoped to the data it created while sibling suites
+// share the database.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -17,7 +18,12 @@ import { randomUUID } from 'node:crypto';
 
 import type { Category, Prisma, Product, Shop } from '@prisma/client';
 
-import { isProductSaved, listWishlist } from '@/server/wishlist/queries';
+import {
+  isProductSaved,
+  listWishlist,
+  WISHLIST_PAGE_SIZE,
+  type WishlistProduct,
+} from '@/server/wishlist/queries';
 
 import { testDb } from '../support/db';
 import {
@@ -29,8 +35,6 @@ import {
   createUser,
   createWishlistItem,
 } from '../support/factories';
-
-type WishlistEntry = Awaited<ReturnType<typeof listWishlist>>[number];
 
 const SHOP_NAME = 'Wishlist Test Atelier';
 
@@ -58,7 +62,7 @@ async function createCatalogueProduct(
 }
 
 /** Returns one entry of the list, failing with a clear message when the index is missing. */
-function entryAt(entries: readonly WishlistEntry[], index: number): WishlistEntry {
+function entryAt(entries: readonly WishlistProduct[], index: number): WishlistProduct {
   const entry = entries[index];
   if (entry === undefined) {
     throw new Error(`expected a wishlist entry at index ${index} of ${entries.length}`);
@@ -68,9 +72,9 @@ function entryAt(entries: readonly WishlistEntry[], index: number): WishlistEntr
 
 /** Returns the entry for one product, failing with a clear message when it was not listed. */
 function entryFor(
-  entries: readonly WishlistEntry[],
+  entries: readonly WishlistProduct[],
   productId: string,
-): WishlistEntry {
+): WishlistProduct {
   const entry = entries.find((candidate) => candidate.productId === productId);
   if (entry === undefined) {
     throw new Error(`expected the wishlist to contain product ${productId}`);
@@ -133,9 +137,11 @@ describe('listWishlist', () => {
       createdAt: newestAt,
     });
 
-    const entries = await listWishlist(buyer.id);
+    const page = await listWishlist(buyer.id);
+    const entries = page.items;
 
     expect(entries).toHaveLength(5);
+    expect(page).toMatchObject({ total: 5, page: 1, pageCount: 1 });
     expect(entries.map((entry) => entry.productId)).toEqual([
       newestProduct.id,
       tiedProductC.id,
@@ -153,14 +159,20 @@ describe('listWishlist', () => {
     // savedAt is the wishlist row's own createdAt, not the product's.
     expect(entryAt(entries, 0).savedAt.getTime()).toBe(newestSave.createdAt.getTime());
 
-    const otherEntries = await listWishlist(otherBuyer.id);
-    expect(otherEntries.map((entry) => entry.productId)).toEqual([otherBuyersProduct.id]);
+    const otherPage = await listWishlist(otherBuyer.id);
+    expect(otherPage.items.map((entry) => entry.productId)).toEqual([otherBuyersProduct.id]);
+    expect(otherPage).toMatchObject({ total: 1, page: 1, pageCount: 1 });
   });
 
-  it('returns an empty list for a user who has saved nothing', async () => {
+  it('returns an empty page for a user who has saved nothing', async () => {
     const buyer = await createUser();
 
-    await expect(listWishlist(buyer.id)).resolves.toEqual([]);
+    await expect(listWishlist(buyer.id)).resolves.toEqual({
+      items: [],
+      total: 0,
+      page: 1,
+      pageCount: 1,
+    });
   });
 
   it('maps live catalogue values, the lowest-position image, the stock sum and the shop', async () => {
@@ -238,7 +250,7 @@ describe('listWishlist', () => {
       createdAt: new Date('2024-04-03T00:00:00.000Z'),
     });
 
-    const entries = await listWishlist(buyer.id);
+    const entries = (await listWishlist(buyer.id)).items;
     expect(entries).toHaveLength(3);
 
     // Whole-object equality proves the mapped shape carries exactly the catalogue's live values.
@@ -292,7 +304,7 @@ describe('listWishlist', () => {
       },
     });
 
-    const entries = await listWishlist(buyer.id);
+    const entries = (await listWishlist(buyer.id)).items;
     expect(entries).toHaveLength(1);
     const entry = entryAt(entries, 0);
     expect(entry.title).toBe('Renamed After Saving');
@@ -301,6 +313,119 @@ describe('listWishlist', () => {
     expect(entry.averageRating).toBe(3.5);
     expect(entry.ratingCount).toBe(2);
   });
+});
+
+describe('listWishlist pagination', () => {
+  // One save past a full page, so the first page is exactly `WISHLIST_PAGE_SIZE` rows and the
+  // second holds the single remaining save.
+  const SAVE_COUNT = WISHLIST_PAGE_SIZE + 1;
+  const BASE_SAVED_AT = new Date('2024-05-01T00:00:00.000Z').getTime();
+
+  let buyerId: string;
+  let otherBuyerId: string;
+  let oldestProductId: string;
+  let expectedNewestFirst: string[];
+  let otherBuyersProductId: string;
+
+  beforeAll(async () => {
+    const buyer = await createUser();
+    const otherBuyer = await createUser();
+    buyerId = buyer.id;
+    otherBuyerId = otherBuyer.id;
+
+    const savedProductIds: string[] = [];
+    for (let index = 0; index < SAVE_COUNT; index += 1) {
+      const product = await createCatalogueProduct();
+      savedProductIds.push(product.id);
+      // A distinct `createdAt` per save makes the newest-first order of both pages exact.
+      await createWishlistItem({
+        userId: buyerId,
+        productId: product.id,
+        createdAt: new Date(BASE_SAVED_AT + index * 1000),
+      });
+    }
+
+    const oldest = savedProductIds[0];
+    if (oldest === undefined) {
+      throw new Error('the pagination fixture saved no products');
+    }
+    oldestProductId = oldest;
+    expectedNewestFirst = [...savedProductIds].reverse();
+
+    const otherBuyersProduct = await createCatalogueProduct();
+    otherBuyersProductId = otherBuyersProduct.id;
+    // Newer than every save of the first buyer: a count that leaked other users' rows would
+    // report `SAVE_COUNT + 1`, and a page that leaked them would put this product first.
+    await createWishlistItem({
+      userId: otherBuyerId,
+      productId: otherBuyersProductId,
+      createdAt: new Date(BASE_SAVED_AT + (SAVE_COUNT + 60) * 1000),
+    });
+  });
+
+  it('returns the newest page of saves with the batched total and page count', async () => {
+    const page = await listWishlist(buyerId);
+
+    expect(page.items.map((entry) => entry.productId)).toEqual(
+      expectedNewestFirst.slice(0, WISHLIST_PAGE_SIZE),
+    );
+    expect(page.page).toBe(1);
+    expect(page.total).toBe(SAVE_COUNT);
+    expect(page.pageCount).toBe(2);
+  });
+
+  it('returns the single remaining oldest save on the last page', async () => {
+    const page = await listWishlist(buyerId, { page: 2 });
+
+    expect(page.items.map((entry) => entry.productId)).toEqual([oldestProductId]);
+    expect(page.page).toBe(2);
+    expect(page.total).toBe(SAVE_COUNT);
+    expect(page.pageCount).toBe(2);
+  });
+
+  it('returns no items but the true total for a page past the end', async () => {
+    const page = await listWishlist(buyerId, { page: 3 });
+
+    expect(page.items).toEqual([]);
+    expect(page.page).toBe(3);
+    expect(page.total).toBe(SAVE_COUNT);
+    expect(page.pageCount).toBe(2);
+  });
+
+  it('never counts or returns another user’s saves', async () => {
+    const otherPage = await listWishlist(otherBuyerId);
+
+    expect(otherPage.items.map((entry) => entry.productId)).toEqual([otherBuyersProductId]);
+    expect(otherPage.total).toBe(1);
+    expect(otherPage.page).toBe(1);
+    expect(otherPage.pageCount).toBe(1);
+  });
+
+  it.each([
+    { requested: undefined, label: 'omitted', expectedPage: 1 },
+    { requested: 0, label: '0', expectedPage: 1 },
+    { requested: -3, label: '-3', expectedPage: 1 },
+    { requested: Number.NaN, label: 'NaN', expectedPage: 1 },
+    { requested: Number.POSITIVE_INFINITY, label: 'Infinity', expectedPage: 1 },
+    { requested: 2.9, label: '2.9', expectedPage: 2 },
+  ])(
+    'normalises the requested page ($label) to page $expectedPage',
+    async ({ requested, expectedPage }) => {
+      const page =
+        requested === undefined
+          ? await listWishlist(buyerId)
+          : await listWishlist(buyerId, { page: requested });
+
+      expect(page.page).toBe(expectedPage);
+      expect(page.total).toBe(SAVE_COUNT);
+      expect(page.pageCount).toBe(2);
+      // Page 1 starts at the newest save; page 2 holds the single oldest one, so a clamped or
+      // truncated page still lands on a real slice rather than a negative offset.
+      expect(page.items.map((entry) => entry.productId)).toEqual(
+        expectedPage === 1 ? expectedNewestFirst.slice(0, WISHLIST_PAGE_SIZE) : [oldestProductId],
+      );
+    },
+  );
 });
 
 describe('isProductSaved', () => {
