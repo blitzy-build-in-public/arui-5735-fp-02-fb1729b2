@@ -12,10 +12,14 @@ import {
   FakeStripeError,
   TEST_WEBHOOK_SECRET,
   signStripeWebhookPayload,
+  type FakeCharge,
+  type FakePaymentIntentPatch,
 } from '../support/fake-stripe';
 
 const PAYMENT_INTENT_PARAMS: Stripe.PaymentIntentCreateParams = { amount: 2599, currency: 'usd' };
 const CHECKOUT_IDEMPOTENCY_KEY = 'checkout_5f0e3a1c-0000-4000-8000-000000000001';
+const REFUND_REFERENCE_REQUIRED =
+  'One of the following params should be provided for this request: payment_intent or charge.';
 const ONBOARDING_URLS = {
   refresh_url: 'http://localhost:3000/seller/onboarding?status=refresh',
   return_url: 'http://localhost:3000/seller/onboarding?status=return',
@@ -65,6 +69,12 @@ const missingResourceCases: MissingResourceCase[] = [
     message: 'No such payment_intent: pi_missing',
   },
   {
+    label: 'a refund naming an unknown charge',
+    operation: 'refunds.create',
+    call: (client) => client.refunds.create({ charge: 'ch_missing' }),
+    message: 'No such charge: ch_missing',
+  },
+  {
     label: 'a transfer naming an unknown destination',
     operation: 'transfers.create',
     call: (client) =>
@@ -87,6 +97,59 @@ const missingResourceCases: MissingResourceCase[] = [
         ...ONBOARDING_URLS,
       }),
     message: 'No such account: acct_missing',
+  },
+];
+
+/**
+ * A charge a test supplies itself rather than letting the double create one.
+ * Its id is fixed so a case can name it in a refund request.
+ */
+const PATCHED_CHARGE: FakeCharge = {
+  id: 'ch_patched',
+  object: 'charge',
+  payment_method_details: { type: 'card', card: { brand: 'visa', last4: '4242' } },
+};
+
+/**
+ * Refund requests that name no payment reference at all. Stripe refuses both
+ * with the same `parameter_missing` error rather than refunding an amount no
+ * payment was ever named for.
+ */
+const refundWithoutReferenceCases: Array<{
+  label: string;
+  call: (client: FakeStripeClient) => Promise<unknown>;
+}> = [
+  {
+    label: 'a refund request carrying no params at all',
+    call: (client) => client.refunds.create(),
+  },
+  {
+    label: 'a refund request that names only an amount',
+    call: (client) => client.refunds.create({ amount: 1000 }),
+  },
+];
+
+/**
+ * Every way a stored intent comes to carry a charge: the one the double
+ * creates from a patched card summary, one a patch supplies as `latest_charge`,
+ * and one it supplies in `charges.data`. The double numbers ids from 1 on a
+ * fresh client, so the charge it creates first is `ch_1`.
+ */
+const storedChargeCases: Array<{ label: string; patch: FakePaymentIntentPatch; chargeId: string }> = [
+  {
+    label: 'the charge the double created for a patched card summary',
+    patch: { paymentBrand: 'visa', paymentLast4: '4242' },
+    chargeId: 'ch_1',
+  },
+  {
+    label: 'a charge the patch supplied as latest_charge',
+    patch: { latest_charge: PATCHED_CHARGE },
+    chargeId: PATCHED_CHARGE.id,
+  },
+  {
+    label: 'a charge the patch supplied in charges.data',
+    patch: { charges: { object: 'list', data: [PATCHED_CHARGE] } },
+    chargeId: PATCHED_CHARGE.id,
   },
 ];
 
@@ -269,6 +332,62 @@ describe('FakeStripeClient missing resources', () => {
     expect(fullRefund.amount).toBe(PAYMENT_INTENT_PARAMS.amount);
     expect(reversal.amount).toBe(2000);
     expect(link.url).toContain(account.id);
+  });
+});
+
+describe('FakeStripeClient refunds.create', () => {
+  it.each(refundWithoutReferenceCases)(
+    'rejects $label with parameter_missing and records the attempt',
+    async ({ call }) => {
+      const client = new FakeStripeClient();
+
+      const failure = await call(client).catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(FakeStripeError);
+      expect(failure).toMatchObject({
+        type: 'invalid_request_error',
+        code: 'parameter_missing',
+        message: REFUND_REFERENCE_REQUIRED,
+      });
+      expect(client.last('refunds.create')?.error).toEqual({
+        type: 'invalid_request_error',
+        code: 'parameter_missing',
+        message: REFUND_REFERENCE_REQUIRED,
+      });
+      expect(client.results('refunds.create')).toHaveLength(0);
+    },
+  );
+
+  it.each(storedChargeCases)(
+    'refunds $label through the payment it was taken for',
+    async ({ patch, chargeId }) => {
+      const client = new FakeStripeClient();
+      const intent = await client.paymentIntents.create(PAYMENT_INTENT_PARAMS);
+      client.patchPaymentIntent(intent.id, patch);
+
+      const refund = await client.refunds.create({ charge: chargeId });
+
+      expect(refund.amount).toBe(PAYMENT_INTENT_PARAMS.amount);
+      expect(refund.currency).toBe(PAYMENT_INTENT_PARAMS.currency);
+      expect(refund.payment_intent).toBe(intent.id);
+    },
+  );
+
+  it('validates a charge named beside a stored payment intent', async () => {
+    const client = new FakeStripeClient();
+    const intent = await client.paymentIntents.create(PAYMENT_INTENT_PARAMS);
+
+    const failure = await client.refunds
+      .create({ payment_intent: intent.id, charge: 'ch_missing' })
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(FakeStripeError);
+    expect(failure).toMatchObject({
+      type: 'invalid_request_error',
+      code: 'resource_missing',
+      message: 'No such charge: ch_missing',
+    });
+    expect(client.results('refunds.create')).toHaveLength(0);
   });
 });
 

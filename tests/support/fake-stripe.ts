@@ -212,6 +212,18 @@ function isRequestOptions(value: unknown): value is Stripe.RequestOptions {
 }
 
 /**
+ * True when a value is a charge object the double stored. A patch may name
+ * `latest_charge` with a bare charge id string, which names no stored charge,
+ * so only an object carrying Stripe's own `object: 'charge'` type and an id is
+ * one that can be indexed and looked up by id later.
+ */
+function isChargeObject(value: unknown): value is FakeCharge {
+  if (value === null || typeof value !== 'object') return false;
+  const candidate = value as { object?: unknown; id?: unknown };
+  return candidate.object === 'charge' && typeof candidate.id === 'string';
+}
+
+/**
  * Metadata as Stripe returns it: values are strings, and a `null` a request
  * sends to unset a key leaves the key out.
  */
@@ -356,6 +368,8 @@ export class FakeStripeClient implements StripeClient {
   /** Id counters, one per object prefix, so ids restart at 1 on `reset`. */
   private readonly counters = new Map<string, number>();
   private readonly intents = new Map<string, FakePaymentIntent>();
+  /** Which stored intent owns each charge object, so a charge id resolves to its payment. */
+  private readonly chargesById = new Map<string, FakePaymentIntent>();
   private readonly accountsById = new Map<string, FakeAccount>();
   private readonly transfersById = new Map<string, FakeTransfer>();
 
@@ -444,6 +458,7 @@ export class FakeStripeClient implements StripeClient {
     this.idempotencyCache.clear();
     this.counters.clear();
     this.intents.clear();
+    this.chargesById.clear();
     this.accountsById.clear();
     this.transfersById.clear();
   }
@@ -484,7 +499,20 @@ export class FakeStripeClient implements StripeClient {
         };
       }
     }
+    this.indexIntentCharges(intent);
     return intent;
+  }
+
+  /**
+   * Records the intent that owns every charge object it now carries, whether
+   * the double created the charge or the patch supplied it, so a later request
+   * naming a charge id resolves to the payment it was taken for.
+   */
+  private indexIntentCharges(intent: FakePaymentIntent): void {
+    const charges: unknown[] = [intent.latest_charge, ...(intent.charges?.data ?? [])];
+    for (const charge of charges) {
+      if (isChargeObject(charge)) this.chargesById.set(charge.id, intent);
+    }
   }
 
   /** Flips the capability flags on a stored connected account before a capability sync. */
@@ -591,6 +619,21 @@ export class FakeStripeClient implements StripeClient {
     const intent = this.intents.get(id);
     if (intent === undefined) {
       throw new FakeStripeError(`No such payment_intent: ${id}`, {
+        type: 'invalid_request_error',
+        code: 'resource_missing',
+      });
+    }
+    return intent;
+  }
+
+  /**
+   * Reads the stored PaymentIntent that owns a charge or throws the SDK's
+   * resource-missing failure.
+   */
+  private requireChargeIntent(id: string): FakePaymentIntent {
+    const intent = this.chargesById.get(id);
+    if (intent === undefined) {
+      throw new FakeStripeError(`No such charge: ${id}`, {
         type: 'invalid_request_error',
         code: 'resource_missing',
       });
@@ -705,17 +748,32 @@ export class FakeStripeClient implements StripeClient {
     const requestOptions = options ?? (isOptions ? paramsOrOptions : undefined);
     const params = isOptions ? undefined : paramsOrOptions;
     return this.invoke('refunds.create', params === undefined ? [] : [params], requestOptions, () => {
-      const intentId = params?.payment_intent ?? null;
-      // A named intent must exist, as Stripe answers resource_missing for an
-      // unknown one; a refund naming no intent keeps the fallbacks below.
-      const intent = intentId === null ? undefined : this.requireIntent(intentId);
+      const intentId = params?.payment_intent;
+      const chargeId = params?.charge;
+      let intent: FakePaymentIntent;
+      if (intentId !== undefined) {
+        // A named intent must exist, as Stripe answers resource_missing for an
+        // unknown one; a charge named beside it must resolve to a stored charge.
+        intent = this.requireIntent(intentId);
+        if (chargeId !== undefined) this.requireChargeIntent(chargeId);
+      } else if (chargeId !== undefined) {
+        // A refund naming only a charge belongs to the payment it was taken for.
+        intent = this.requireChargeIntent(chargeId);
+      } else {
+        // Stripe refunds against a payment reference, so a request naming
+        // neither refuses rather than refunding an invented amount.
+        throw new FakeStripeError(
+          'One of the following params should be provided for this request: payment_intent or charge.',
+          { type: 'invalid_request_error', code: 'parameter_missing' },
+        );
+      }
       const refund: FakeRefund = {
         id: this.nextId('re'),
         object: 'refund',
-        // An amount omitted from the request refunds what the intent collected.
-        amount: params?.amount ?? intent?.amount ?? 0,
-        payment_intent: intentId,
-        currency: intent?.currency ?? 'usd',
+        // An amount omitted from the request refunds what the payment collected.
+        amount: params?.amount ?? intent.amount,
+        payment_intent: intent.id,
+        currency: intent.currency,
         status: 'succeeded',
       };
       return asStripeObject<Stripe.Response<Stripe.Refund>>(refund);
