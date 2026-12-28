@@ -514,6 +514,81 @@ describe('computeShopTotals input validation', () => {
     );
   });
 
+  // At a zero commission rate the fee product is 0 and passes the fee guard, so the
+  // line product and every amount derived from it carry their own safe-integer check.
+  it('rejects a line whose unit price times quantity leaves the safe-integer range at a zero commission rate', () => {
+    const unitPriceCents = 2_100_000_001;
+    const quantity = 9_999_999;
+    expect(Number.isSafeInteger(unitPriceCents)).toBe(true);
+    expect(Number.isSafeInteger(quantity)).toBe(true);
+    expect(Number.isSafeInteger(unitPriceCents * quantity)).toBe(false);
+    expect(BigInt(unitPriceCents) * BigInt(quantity)).not.toBe(BigInt(unitPriceCents * quantity));
+
+    expectRangeError(
+      () =>
+        computeShopTotals([{ unitPriceCents, quantity }], {
+          shippingCents: 0,
+          platformFeeBps: 0,
+        }),
+      'lineTotalCents must be a safe integer greater than or equal to 0; received an integer outside the safe range',
+    );
+  });
+
+  it('rejects a subtotal whose accumulated line totals leave the safe-integer range', () => {
+    const lineTotalCents = 6_000_000_000_000_000;
+    expect(Number.isSafeInteger(lineTotalCents)).toBe(true);
+    expect(Number.isSafeInteger(lineTotalCents + lineTotalCents)).toBe(false);
+
+    expectRangeError(
+      () =>
+        computeShopTotals(
+          [
+            { unitPriceCents: lineTotalCents, quantity: 1 },
+            { unitPriceCents: lineTotalCents, quantity: 1 },
+          ],
+          { shippingCents: 0, platformFeeBps: 0 },
+        ),
+      'subtotalCents must be a safe integer greater than or equal to 0; received an integer outside the safe range',
+    );
+  });
+
+  it('rejects a subtotal plus shipping that leaves the safe-integer range before the commission is deducted', () => {
+    const subtotalCents = Number.MAX_SAFE_INTEGER;
+    expect(Number.isSafeInteger(subtotalCents)).toBe(true);
+    expect(Number.isSafeInteger(subtotalCents + 1)).toBe(false);
+
+    expectRangeError(
+      () =>
+        computeShopTotals([{ unitPriceCents: subtotalCents, quantity: 1 }], {
+          shippingCents: 1,
+          platformFeeBps: 0,
+        }),
+      'subtotalCents + shippingCents must be a safe integer greater than or equal to 0; received an integer outside the safe range',
+    );
+  });
+
+  it('rejects a commission rate above 10000 bps that would drive the seller transfer negative', () => {
+    expectRangeError(
+      () =>
+        computeShopTotals([{ unitPriceCents: 1000, quantity: 1 }], {
+          shippingCents: 0,
+          platformFeeBps: 20_000,
+        }),
+      'transferAmountCents must be a safe integer greater than or equal to 0; received an integer outside the safe range',
+    );
+  });
+
+  it('accepts the 10000-bps boundary and transfers exactly the shipping', () => {
+    const totals = computeShopTotals([{ unitPriceCents: 1000, quantity: 1 }], {
+      shippingCents: 250,
+      platformFeeBps: 10_000,
+    });
+
+    expect(totals.platformFeeCents).toBe(1000);
+    expect(totals.transferAmountCents).toBe(totals.shippingCents);
+    expectExactCentAmounts(totals);
+  });
+
   it('names the class of an invalid value instead of echoing the caller payload', () => {
     const message = errorMessageOf(() =>
       computeShopTotals([{ unitPriceCents: 100, quantity: 1 }], {
@@ -676,4 +751,83 @@ describe('computeOrderTotals', () => {
       'shops must contain at least one shop order to price an order; received an empty array',
     );
   });
+
+  // Each row is [the refused value, the shop-order field it is passed as, how the error
+  // describes its class]: both operands of a shop order are validated before either is
+  // summed, because totalCents is the amount the buyer is charged.
+  const invalidShopAmounts: Array<[number, keyof OrderShopTotals, string]> = [
+    [Number.NaN, 'subtotalCents', 'NaN'],
+    [Number.NaN, 'shippingCents', 'NaN'],
+    [Number.POSITIVE_INFINITY, 'subtotalCents', 'Infinity'],
+    [Number.POSITIVE_INFINITY, 'shippingCents', 'Infinity'],
+    [Number.NEGATIVE_INFINITY, 'subtotalCents', '-Infinity'],
+    [Number.NEGATIVE_INFINITY, 'shippingCents', '-Infinity'],
+    [10.5, 'subtotalCents', 'a fractional number'],
+    [10.5, 'shippingCents', 'a fractional number'],
+    [-1, 'subtotalCents', 'an integer outside the safe range'],
+    [-1, 'shippingCents', 'an integer outside the safe range'],
+    [Number.MAX_SAFE_INTEGER + 1, 'subtotalCents', 'an integer outside the safe range'],
+    [Number.MAX_SAFE_INTEGER + 1, 'shippingCents', 'an integer outside the safe range'],
+  ];
+
+  it.each(invalidShopAmounts)('rejects %s as a shop order %s', (value, field, described) => {
+    expectRangeError(
+      () => computeOrderTotals([{ subtotalCents: 1000, shippingCents: 500, [field]: value }]),
+      `${field} must be a safe integer greater than or equal to 0; received ${described}`,
+    );
+  });
+
+  // Each row is [the derived order field that leaves the safe range, the shop orders
+  // summed, how the error describes its class]: every shop amount is a safe integer on
+  // its own, so only the accumulation can put the derived value out of range.
+  const sumOverflowCases: Array<[keyof OrderTotals, OrderShopTotals[], string]> = [
+    [
+      'subtotalCents',
+      [
+        { subtotalCents: 6_300_000_000_000_000, shippingCents: 0 },
+        { subtotalCents: 6_300_000_000_000_000, shippingCents: 0 },
+      ],
+      'an integer outside the safe range',
+    ],
+    [
+      'shippingCents',
+      [
+        { subtotalCents: 0, shippingCents: 6_300_000_000_000_000 },
+        { subtotalCents: 0, shippingCents: 6_300_000_000_000_000 },
+      ],
+      'an integer outside the safe range',
+    ],
+    [
+      'totalCents',
+      [
+        { subtotalCents: 6_300_000_000_000_000, shippingCents: 0 },
+        { subtotalCents: 0, shippingCents: 6_300_000_000_000_000 },
+      ],
+      'an integer outside the safe range',
+    ],
+  ];
+
+  it.each(sumOverflowCases)(
+    'rejects a %s sum that leaves the safe-integer range although every shop amount is safe',
+    (field, shops, described) => {
+      const subtotalCents = shops.reduce((sum, shop) => sum + shop.subtotalCents, 0);
+      const shippingCents = shops.reduce((sum, shop) => sum + shop.shippingCents, 0);
+      const derived: OrderTotals = {
+        subtotalCents,
+        shippingCents,
+        totalCents: subtotalCents + shippingCents,
+      };
+
+      for (const shop of shops) {
+        expect(Number.isSafeInteger(shop.subtotalCents)).toBe(true);
+        expect(Number.isSafeInteger(shop.shippingCents)).toBe(true);
+      }
+      expect(Number.isSafeInteger(derived[field])).toBe(false);
+
+      expectRangeError(
+        () => computeOrderTotals(shops),
+        `${field} must be a safe integer greater than or equal to 0; received ${described}`,
+      );
+    },
+  );
 });

@@ -39,6 +39,8 @@ describe('parsePriceToCents', () => {
     ['100.00', 10000],
     ['12', 1200],
     ['12.5', 1250],
+    ['5', 500],
+    ['5.5', 550],
     ['0.29', 29],
     ['8.20', 820],
   ];
@@ -192,11 +194,15 @@ describe('parsePriceToCents', () => {
 });
 
 describe('formatCents', () => {
+  // A negative cent amount is display only: Intl renders it with a leading
+  // minus sign, and no computed amount is ever negative because the pricing
+  // module refuses a negative transfer amount.
   const formattedAmounts: Array<[number, string]> = [
     [1250, '$12.50'],
     [0, '$0.00'],
     [5, '$0.05'],
     [1, '$0.01'],
+    [-5, '-$0.05'],
     [100000, '$1,000.00'],
   ];
 
@@ -204,7 +210,7 @@ describe('formatCents', () => {
     expect(formatCents(cents)).toBe(expected);
   });
 
-  it.each([0, 1, 5, 99, 100, 1250, 1999, 100000])(
+  it.each([-5, 0, 1, 5, 99, 100, 1250, 1999, 100000])(
     'agrees with an Intl USD formatter for %d cents',
     (cents) => {
       expect(formatCents(cents)).toBe(usdFormat.format(cents / 100));

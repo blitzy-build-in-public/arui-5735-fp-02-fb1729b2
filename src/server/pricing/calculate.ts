@@ -76,7 +76,7 @@ function assertPositiveSafeInteger(value: number, name: string): void {
 /** Rounds the commission once on a shop order's item subtotal; shipping is never commissionable. */
 function computePlatformFeeCents(subtotalCents: number, platformFeeBps: number): number {
   const scaled = subtotalCents * platformFeeBps;
-  // The fee product is the only multiplication that can leave the safe-integer range, and a float here would silently corrupt a cent value.
+  // The commission product can leave the safe-integer range even when both operands are safe, and a float here would silently corrupt a cent value.
   if (!Number.isSafeInteger(scaled)) {
     throw new RangeError(
       `subtotalCents * platformFeeBps must be a safe integer; received ${classifyInvalidInteger(scaled)}`,
@@ -108,12 +108,20 @@ export function computeShopTotals<T extends PriceableLine>(
     assertPositiveSafeInteger(line.quantity, 'quantity');
 
     const lineTotalCents = line.unitPriceCents * line.quantity;
+    // Two safe integers can still multiply past the safe range, and a rounded product would carry into every amount derived from it.
+    assertNonNegativeSafeInteger(lineTotalCents, 'lineTotalCents');
     subtotalCents += lineTotalCents;
+    assertNonNegativeSafeInteger(subtotalCents, 'subtotalCents');
     pricedLines.push({ ...line, lineTotalCents });
   }
 
   const platformFeeCents = computePlatformFeeCents(subtotalCents, params.platformFeeBps);
-  const transferAmountCents = subtotalCents + params.shippingCents - platformFeeCents;
+  const grossCents = subtotalCents + params.shippingCents;
+  // The commission comes off this exact sum, so it is checked before the fee is subtracted from it.
+  assertNonNegativeSafeInteger(grossCents, 'subtotalCents + shippingCents');
+  const transferAmountCents = grossCents - platformFeeCents;
+  // A rate above 10000 bps charges more commission than the item subtotal, so the fee can exceed everything charged and drive the seller transfer below zero; the non-negative bound refuses that.
+  assertNonNegativeSafeInteger(transferAmountCents, 'transferAmountCents');
 
   return {
     lines: pricedLines,
@@ -137,14 +145,22 @@ export function computeOrderTotals(shops: readonly OrderShopTotals[]): OrderTota
   let shippingCents = 0;
 
   for (const shop of shops) {
+    assertNonNegativeSafeInteger(shop.subtotalCents, 'subtotalCents');
+    assertNonNegativeSafeInteger(shop.shippingCents, 'shippingCents');
     subtotalCents += shop.subtotalCents;
+    assertNonNegativeSafeInteger(subtotalCents, 'subtotalCents');
     shippingCents += shop.shippingCents;
+    assertNonNegativeSafeInteger(shippingCents, 'shippingCents');
   }
+
+  const totalCents = subtotalCents + shippingCents;
+  // totalCents is the PaymentIntent amount, so the sum of the two safe running totals is checked on its own rather than trusted to stay in range.
+  assertNonNegativeSafeInteger(totalCents, 'totalCents');
 
   // The buyer is charged every shop's subtotal plus its shipping; the commission stays on the platform until each seller is transferred separately, so transfers are never summed into what is charged.
   return {
     subtotalCents,
     shippingCents,
-    totalCents: subtotalCents + shippingCents,
+    totalCents,
   };
 }
