@@ -278,6 +278,42 @@ describe('registerAction', () => {
     expect(await accountExists(submitted.email)).toBe(false);
   });
 
+  // A request body reaches the action as untyped data, so `null`, a string, an array or a number
+  // is possible even though the registration form cannot produce one. zod reports such a payload
+  // at the schema root (`invalid_type`, not `unrecognized_keys`), and no field was posted for the
+  // sentence to name: the refusal keeps its form-level message, and that message is the one for a
+  // submission that could not be read rather than the unconsumed-field one.
+  const nonObjectPayloads: ReadonlyArray<readonly [string, unknown]> = [
+    ['null', null],
+    ['a string', 'posted-marker-value'],
+    ['an array', ['posted-marker-value']],
+    ['a number', 42],
+  ];
+
+  it.each(nonObjectPayloads)(
+    'refuses a payload that is %s as an unreadable submission rather than an unconsumed field, echoing nothing',
+    async (label, payload) => {
+      const accountsBefore = await testDb.user.count();
+
+      const result = await post(payload);
+
+      if (result.ok || result.message === undefined) {
+        throw new Error(`expected the schema to refuse a payload that is ${label} with a form-level message`);
+      }
+      expect(result).toEqual({
+        ok: false,
+        fieldErrors: {},
+        message: 'This form was refused because its submission could not be read. No account was created.',
+      });
+      expect(Object.keys(result).sort()).toEqual(['fieldErrors', 'message', 'ok']);
+      // The posted value is not repeated back, and the sentence does not claim a field was
+      // submitted when the payload named no field at all.
+      expect(result.message).not.toContain('posted-marker-value');
+      expect(result.message).not.toContain('field that registration does not accept');
+      expect(await testDb.user.count()).toBe(accountsBefore);
+    },
+  );
+
   it('refuses an email that is already registered and leaves the existing account untouched', async () => {
     const existing = await createUser({ name: 'Existing Account' });
     const select = { passwordHash: true, name: true, role: true } as const;

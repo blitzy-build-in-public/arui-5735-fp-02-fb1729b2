@@ -80,10 +80,20 @@ const UNRECOGNIZED_FIELD_MESSAGE =
   'This form was refused because it contained a field that registration does not accept. No account was created.';
 
 /**
+ * Form-level sentence for a submission that was not a registration object at all — zod reports a
+ * payload that is `null`, a string, an array or another non-object at the schema root, where no
+ * field can carry the refusal and no posted field exists to name. Silent on what was posted, as
+ * the sentence above is.
+ */
+const UNREADABLE_SUBMISSION_MESSAGE =
+  'This form was refused because its submission could not be read. No account was created.';
+
+/**
  * Outcome of `registerAction`: either the field errors a form can display, or the sign-in
- * path to navigate to. `message` accompanies a refusal that has no field to attach to — a posted
- * key the strict schema does not consume is reported by zod at form level, leaving the field map
- * empty — so the caller can tell that refusal apart from an unexpected failure; it is absent
+ * path to navigate to. `message` accompanies a refusal that has no field to attach to: the strict
+ * schema refusing a posted key it does not consume, or a submission that is not an object at all.
+ * zod reports both at the schema root rather than against a field, leaving the field map empty, so
+ * the caller can tell those refusals apart from an unexpected failure; `message` is absent
  * whenever the rejection is field-level. The success value carries that literal path and nothing
  * about the new account — no id, no hash, no echo of the submitted credentials.
  */
@@ -110,17 +120,25 @@ export async function registerAction(input: RegisterInput): Promise<RegisterActi
 
   const parsed = registerSchema.safeParse(input);
   if (!parsed.success) {
-    const { fieldErrors, formErrors } = parsed.error.flatten();
+    const { fieldErrors } = parsed.error.flatten();
 
-    // zod reports an unconsumed key at form level rather than against a field, so a strict
-    // refusal alone would return an empty field map; the sentence gives a form something to
-    // render and keeps that refusal distinct from a field-level rejection, while the offending
-    // key and any posted value stay out of the result.
-    if (formErrors.length > 0) {
+    // zod reports every issue with an empty path at form level rather than against a field, and
+    // two different refusals land there: `unrecognized_keys` for a posted key the strict schema
+    // does not consume, and a root `invalid_type` for a payload that is not an object at all
+    // (null, a string, an array), where no field was posted. Each gets the sentence that matches
+    // it, so a strict refusal alone does not return an empty field map with nothing to render
+    // and a non-object body is not described as an unconsumed field; neither sentence repeats the
+    // offending key or any posted value.
+    const rootIssues = parsed.error.issues.filter((issue) => issue.path.length === 0);
+    if (rootIssues.length > 0) {
+      const carriesUnconsumedKey = rootIssues.some((issue) => issue.code === 'unrecognized_keys');
+
       return {
         ok: false,
         fieldErrors: fieldErrors as RegisterFieldErrors,
-        message: UNRECOGNIZED_FIELD_MESSAGE,
+        message: carriesUnconsumedKey
+          ? UNRECOGNIZED_FIELD_MESSAGE
+          : UNREADABLE_SUBMISSION_MESSAGE,
       };
     }
 
