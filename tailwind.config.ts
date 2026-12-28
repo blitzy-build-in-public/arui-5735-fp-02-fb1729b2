@@ -16,8 +16,8 @@ import type { Config } from 'tailwindcss';
  * - `brand-600` reaches at least 4.5:1 against `text-inverted`, so a primary button's label passes.
  * - body text on `surface`, `surface-muted` and `surface-raised` reaches 4.5:1.
  * - `text-muted` still reaches 4.5:1 on `surface`.
- * - `border` and `border-strong` reach 3:1 against the adjacent surface, the latter being the
- *   form-control border.
+ * - `border-strong` is the form-control border and reaches 3:1 against `surface`, `surface-muted`
+ *   and `surface-raised`; `border` is the hairline divider and makes no contrast claim.
  * - every status tone pairs its `700` shade as text on its `50` shade, and its `600` shade with
  *   `text-inverted`.
  *
