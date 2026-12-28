@@ -1,5 +1,5 @@
 // Test environment placeholders. `src/lib/env.ts` validates the environment at
-// import time, so every suite would otherwise fail before its first assertion
+// import time, so every suite would otherwise fail before its first check
 // on a machine with no `.env`. Each variable is filled only when it is unset
 // (`undefined`), so a developer's own `.env` — even a blank one — is never
 // overwritten. The values are obviously fake and no test makes a live call.
@@ -27,3 +27,8 @@ fill('ADMIN_EMAIL', 'admin@example.com');
 fill('ADMIN_PASSWORD', 'Password123!');
 
 export {};
+
+// Nothing set here can reach a live account: Stripe calls go to the test double,
+// Cloudinary signing is a pure function and no test performs network I/O. A test
+// must never depend on these literals — the one exception is STRIPE_WEBHOOK_SECRET,
+// which tests sign payloads with and the webhook handler verifies against.

@@ -8,6 +8,27 @@ import {
   setUserSuspendedSchema,
 } from '@/lib/validations/admin';
 import { emailSchema, loginSchema, passwordSchema, registerSchema } from '@/lib/validations/auth';
+import {
+  addToCartSchema,
+  removeCartItemSchema,
+  setCartItemQuantitySchema,
+} from '@/lib/validations/cart';
+import {
+  checkoutSchema,
+  confirmPaymentSchema,
+  deliverShopOrderSchema,
+  openDisputeSchema,
+  shipShopOrderSchema,
+  shopOrderIdSchema,
+} from '@/lib/validations/checkout';
+import {
+  productFormSchema,
+  productIdSchema,
+  productImageSchema,
+  productStatusSchema,
+  productVariantSchema,
+  uploadedAssetSchema,
+} from '@/lib/validations/product';
 import { reviewSchema } from '@/lib/validations/review';
 
 /** Parses `input` with `schema`, asserts it is rejected, and returns the issues. */
@@ -319,6 +340,19 @@ describe('PCI DSS: no schema accepts card-shaped data', () => {
   const cardKeys = ['cardNumber', 'card_number', 'cvc', 'cvv', 'expMonth', 'expYear', 'cardholderName'];
   const cardValue = 'card-data-must-never-be-submitted';
 
+  const productFormBase = {
+    title: 'Speckled Stoneware Mug',
+    description: 'A hand-thrown stoneware mug with a speckled glaze, made to order.',
+    categoryId: 'category-1',
+    priceCents: '24.00',
+    optionNames: ['Size'],
+    variants: [{ options: { Size: 'M' }, priceCents: '24.00', stock: '3' }],
+    images: [
+      { publicId: 'shops/shop-1/mug', url: 'https://res.cloudinary.com/placeholder-cloud/image/upload/mug' },
+    ],
+    shippingRateIds: ['rate-1'],
+  };
+
   const contracts: Array<[string, z.ZodTypeAny, Record<string, unknown>]> = [
     ['registerSchema', registerSchema, { email: 'buyer@example.com', name: 'Buyer', password: 'Password123!' }],
     ['loginSchema', loginSchema, { email: 'buyer@example.com', password: 'Password123!' }],
@@ -335,6 +369,54 @@ describe('PCI DSS: no schema accepts card-shaped data', () => {
       resolveDisputeSchema,
       { disputeId: 'dispute-1', outcome: 'REJECT', note: 'No evidence supplied.' },
     ],
+    ['addToCartSchema', addToCartSchema, { variantId: 'variant-1', quantity: 1 }],
+    ['setCartItemQuantitySchema', setCartItemQuantitySchema, { variantId: 'variant-1', quantity: 2 }],
+    ['removeCartItemSchema', removeCartItemSchema, { variantId: 'variant-1' }],
+    [
+      'checkoutSchema',
+      checkoutSchema,
+      {
+        checkoutKey: '3f2504e0-4f89-41d3-9a0c-0305e82c3301',
+        shipToName: 'Ada Lovelace',
+        shipToLine1: '123 Market Street',
+        shipToCity: 'Portland',
+        shipToRegion: 'Oregon',
+        shipToPostalCode: '97201',
+        shipToCountry: 'United States',
+        shippingRateByShop: { 'shop-1': 'rate-1' },
+      },
+    ],
+    ['confirmPaymentSchema', confirmPaymentSchema, { orderId: 'order-1' }],
+    ['shopOrderIdSchema', shopOrderIdSchema, { shopOrderId: 'shop-order-1' }],
+    [
+      'shipShopOrderSchema',
+      shipShopOrderSchema,
+      { shopOrderId: 'shop-order-1', carrier: 'USPS', trackingNumber: '9400111899223197428490' },
+    ],
+    ['deliverShopOrderSchema', deliverShopOrderSchema, { shopOrderId: 'shop-order-1' }],
+    [
+      'openDisputeSchema',
+      openDisputeSchema,
+      { shopOrderId: 'shop-order-1', reason: 'The mug arrived cracked.' },
+    ],
+    [
+      'uploadedAssetSchema',
+      uploadedAssetSchema,
+      { publicId: 'shops/shop-1/mug', url: 'https://res.cloudinary.com/placeholder-cloud/image/upload/mug' },
+    ],
+    [
+      'productImageSchema',
+      productImageSchema,
+      { publicId: 'shops/shop-1/mug', url: 'https://res.cloudinary.com/placeholder-cloud/image/upload/mug' },
+    ],
+    [
+      'productVariantSchema',
+      productVariantSchema,
+      { options: { Size: 'M' }, priceCents: 2400, stock: 1 },
+    ],
+    ['productFormSchema', productFormSchema, productFormBase],
+    ['productStatusSchema', productStatusSchema, { productId: 'product-1', status: 'ACTIVE' }],
+    ['productIdSchema', productIdSchema, { productId: 'product-1' }],
   ];
 
   it.each(contracts)('%s accepts its own payload and rejects it with any card-shaped key', (_name, schema, base) => {
@@ -346,19 +428,41 @@ describe('PCI DSS: no schema accepts card-shaped data', () => {
   });
 
   it('declares no card-shaped field in any object schema', () => {
-    const objectSchemas = [
-      registerSchema,
-      loginSchema,
-      reviewSchema,
-      platformFeeSchema,
-      setUserSuspendedSchema,
-      setUserRoleSchema,
-      resolveDisputeSchema,
+    const objectSchemas: Array<[string, z.ZodTypeAny]> = [
+      ['registerSchema', registerSchema],
+      ['loginSchema', loginSchema],
+      ['reviewSchema', reviewSchema],
+      ['platformFeeSchema', platformFeeSchema],
+      ['setUserSuspendedSchema', setUserSuspendedSchema],
+      ['setUserRoleSchema', setUserRoleSchema],
+      ['resolveDisputeSchema', resolveDisputeSchema],
+      ['addToCartSchema', addToCartSchema],
+      ['setCartItemQuantitySchema', setCartItemQuantitySchema],
+      ['removeCartItemSchema', removeCartItemSchema],
+      ['checkoutSchema', checkoutSchema],
+      ['confirmPaymentSchema', confirmPaymentSchema],
+      ['shopOrderIdSchema', shopOrderIdSchema],
+      ['shipShopOrderSchema', shipShopOrderSchema],
+      ['deliverShopOrderSchema', deliverShopOrderSchema],
+      ['openDisputeSchema', openDisputeSchema],
+      ['uploadedAssetSchema', uploadedAssetSchema],
+      ['productImageSchema', productImageSchema],
+      ['productVariantSchema', productVariantSchema],
+      ['productFormSchema', productFormSchema],
+      ['productStatusSchema', productStatusSchema],
+      ['productIdSchema', productIdSchema],
     ];
 
-    for (const schema of objectSchemas) {
-      for (const key of Object.keys(schema.shape)) {
-        expect(key).not.toMatch(/card|cvc|cvv|pan\b|expir/i);
+    for (const [name, schema] of objectSchemas) {
+      // `productFormSchema` is refined, so its object shape sits behind the effect.
+      const shape =
+        schema instanceof z.ZodEffects
+          ? (schema.innerType() as z.ZodObject<z.ZodRawShape>).shape
+          : (schema as z.ZodObject<z.ZodRawShape>).shape;
+      const keys = Object.keys(shape);
+      expect(keys.length, `${name} declares fields`).toBeGreaterThan(0);
+      for (const key of keys) {
+        expect(key, `${name}.${key}`).not.toMatch(/card|cvc|cvv|pan\b|expir/i);
       }
     }
   });

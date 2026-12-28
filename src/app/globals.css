@@ -1,0 +1,111 @@
+/**
+ * Design-token stylesheet: the Tailwind entry point and the single origin of every concrete
+ * colour value in the product.
+ *
+ * `tailwind.config.ts` maps each token onto a theme colour as an RGB alpha function over the
+ * custom property declared below, which is why the values here are space-separated channels
+ * rather than hex: an alpha function is what lets an opacity modifier such as `bg-text/40`
+ * resolve against a token. Every text/background pairing was measured against WCAG 2.1 AA
+ * (4.5:1 for text, 3:1 for form-control borders), and the ratio that constrains each ramp is
+ * noted beside it.
+ */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Brand, deep indigo-violet: shade 600 carries text-inverted at 6.75:1, shade 700 on 50 at 7.52:1. */
+  --color-brand-50: 241 240 255;
+  --color-brand-100: 228 226 255;
+  --color-brand-200: 202 197 254;
+  --color-brand-300: 168 160 252;
+  --color-brand-400: 135 121 248;
+  --color-brand-500: 107 87 240;
+  --color-brand-600: 85 60 224;
+  --color-brand-700: 70 48 196;
+  --color-brand-800: 58 42 158;
+  --color-brand-900: 50 37 125;
+
+  /* Surfaces, warm near-white: page, section and elevated card, one step apart. */
+  --color-surface: 253 252 251;
+  --color-surface-muted: 246 244 241;
+  --color-surface-raised: 255 255 255;
+
+  /* Borders: a hairline divider, and the control border that clears 3:1 on every surface. */
+  --color-border: 231 226 220;
+  --color-border-strong: 138 129 120;
+
+  /* Text: 16.56:1 and 5.83:1 on the page surface, inverted 6.75:1 on brand-600. */
+  --color-text: 31 28 24;
+  --color-text-muted: 107 98 89;
+  --color-text-inverted: 255 255 255;
+
+  /*
+   * Status scales. Each shade 700 clears 4.5:1 on its own shade 50, and each shade 600 clears
+   * 4.5:1 with text-inverted on top, so a solid or a tinted use of any tone is AA without an
+   * exception.
+   */
+  --color-success-50: 240 253 244;
+  --color-success-100: 220 252 231;
+  --color-success-200: 187 247 208;
+  --color-success-300: 134 239 172;
+  --color-success-400: 74 222 128;
+  --color-success-500: 34 197 94;
+  --color-success-600: 21 128 61;
+  --color-success-700: 22 101 52;
+
+  --color-warning-50: 255 251 235;
+  --color-warning-100: 254 243 199;
+  --color-warning-200: 253 230 138;
+  --color-warning-300: 252 211 77;
+  --color-warning-400: 251 191 36;
+  --color-warning-500: 245 158 11;
+  --color-warning-600: 180 83 9;
+  --color-warning-700: 146 64 14;
+
+  --color-danger-50: 254 242 242;
+  --color-danger-100: 254 226 226;
+  --color-danger-200: 254 202 202;
+  --color-danger-300: 252 165 165;
+  --color-danger-400: 248 113 113;
+  --color-danger-500: 239 68 68;
+  --color-danger-600: 220 38 38;
+  --color-danger-700: 185 28 28;
+
+  --color-info-50: 239 246 255;
+  --color-info-100: 219 234 254;
+  --color-info-200: 191 219 254;
+  --color-info-300: 147 197 253;
+  --color-info-400: 96 165 250;
+  --color-info-500: 59 130 246;
+  --color-info-600: 37 99 235;
+  --color-info-700: 29 78 216;
+
+  /* System font stack: no font package or asset ships with the product. */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    'Noto Sans', sans-serif;
+}
+
+html {
+  height: 100%;
+}
+
+body {
+  min-height: 100%;
+  background-color: rgb(var(--color-surface));
+  color: rgb(var(--color-text));
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Keyboard focus stays visible outside the primitives, which add their own ring on top. */
+:focus-visible {
+  outline: 2px solid rgb(var(--color-brand-600));
+  outline-offset: 2px;
+}
+
+::selection {
+  background-color: rgb(var(--color-brand-100));
+  color: rgb(var(--color-brand-900));
+}
