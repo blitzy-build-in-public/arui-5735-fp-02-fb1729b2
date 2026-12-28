@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Handmade Marketplace brand mark: an "H" monogram on a rounded square. Served from public/ at
+  /icon.svg and declared in the root layout metadata, so every document carries an icon link;
+  public/favicon.ico is the same drawing rasterised, answering the browser's speculative
+  /favicon.ico request and any browser that does not read SVG icons.
+
+  Geometry is stated in 1/32 units so the vector and the 16/32/48 px favicon.ico entries are one
+  drawing: corner radius 7, glyph box 15 x 18, stroke 4. Both colours are design tokens of
+  globals.css, named in the description below rather than picked freely.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <title>Handmade Marketplace</title>
+  <desc>A white H monogram on a brand indigo rounded square. The field #553CE0 is the brand-600 token of globals.css (85 60 224); the glyph #FFFFFF is the text-inverted token (255 255 255).</desc>
+  <rect width="32" height="32" rx="7" fill="#553CE0" />
+  <path fill="#FFFFFF" d="M8.5 7H12.5V14H19.5V7H23.5V25H19.5V18H12.5V25H8.5Z" />
+</svg>

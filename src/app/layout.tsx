@@ -28,6 +28,16 @@ export const metadata: Metadata = {
   },
   description:
     'A marketplace where independent makers sell handmade crafts and buyers check out securely with Stripe.',
+  // Declared on the shell rather than through the app directory's file-based icon convention,
+  // because only `metadata` reaches every document: the built-in not-found fallback renders no
+  // file-collected metadata. The vector mark is the preferred icon where it is supported and the
+  // multi-size ICO answers the browser's speculative /favicon.ico request, so neither can 404.
+  icons: {
+    icon: [
+      { url: '/favicon.ico', type: 'image/x-icon', sizes: '16x16 32x32 48x48' },
+      { url: '/icon.svg', type: 'image/svg+xml', sizes: 'any' },
+    ],
+  },
 };
 
 export default function RootLayout({ children }: RootLayoutProps): JSX.Element {
