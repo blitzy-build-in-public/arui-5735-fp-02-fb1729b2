@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000">
+  <!-- Seed placeholder for product 01: a thrown vase on the brand 50 shade. Colours are the design tokens declared in src/app/globals.css, written as literals because an SVG loaded as an image cannot read CSS custom properties. The motif stays inside the middle band of the canvas so the object-cover crop used by the product card and the gallery keeps it whole. -->
+  <defs>
+    <clipPath id="p01-body-clip">
+      <path d="M444 386 C350 424 292 500 292 590 C292 680 352 756 404 756 L596 756 C648 756 708 680 708 590 C708 500 650 424 556 386 Z"/>
+    </clipPath>
+  </defs>
+
+  <rect x="0" y="0" width="1000" height="1000" fill="#f1f0ff"/>
+
+  <ellipse cx="500" cy="726" rx="278" ry="34" fill="#e4e2ff"/>
+  <ellipse cx="500" cy="736" rx="190" ry="18" fill="#cac5fe" opacity="0.65"/>
+
+  <path d="M444 386 C350 424 292 500 292 590 C292 680 352 756 404 756 L596 756 C648 756 708 680 708 590 C708 500 650 424 556 386 Z" fill="#4630c4"/>
+
+  <g clip-path="url(#p01-body-clip)">
+    <rect x="292" y="524" width="416" height="58" fill="#6b57f0"/>
+    <rect x="292" y="504" width="416" height="8" fill="#8779f8" opacity="0.7"/>
+    <rect x="292" y="596" width="416" height="8" fill="#8779f8" opacity="0.7"/>
+    <ellipse cx="372" cy="590" rx="30" ry="150" fill="#8779f8" opacity="0.28"/>
+  </g>
+
+  <rect x="444" y="282" width="112" height="112" fill="#4630c4"/>
+  <rect x="414" y="244" width="172" height="48" rx="24" fill="#4630c4"/>
+  <ellipse cx="500" cy="268" rx="72" ry="14" fill="#3a2a9e"/>
+</svg>

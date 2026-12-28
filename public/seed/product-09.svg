@@ -1,0 +1,52 @@
+<!--
+  Placeholder product photo for seeded product 09: a pillar candle on the brand-200 backdrop.
+  The motif is held inside y 224-776 because the product gallery renders a square image in an
+  aspect-video box with object-cover, which keeps only the central 56% of the height.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000">
+  <defs>
+    <radialGradient id="p09-halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e4e2ff"/>
+      <stop offset="100%" stop-color="#a8a0fc"/>
+    </radialGradient>
+  </defs>
+
+  <rect id="p09-backdrop" width="1000" height="1000" fill="#cac5fe"/>
+  <circle id="p09-halo-disc" cx="500" cy="516" r="240" fill="url(#p09-halo)"/>
+  <ellipse id="p09-shadow" cx="500" cy="758" rx="152" ry="18" fill="#8779f8" fill-opacity="0.35"/>
+
+  <rect id="p09-body" x="380" y="416" width="240" height="331" rx="22" fill="#fdfcfb"/>
+  <rect id="p09-shade" x="584" y="456" width="20" height="216" rx="10" fill="#f1f0ff"/>
+  <path
+    id="p09-base-band"
+    d="M380 693 H620 V725 A22 22 0 0 1 598 747 H402 A22 22 0 0 1 380 725 Z"
+    fill="#4630c4"
+  />
+
+  <ellipse id="p09-wax-top" cx="500" cy="416" rx="120" ry="24" fill="#f6f4f1"/>
+  <ellipse id="p09-melt-pool" cx="500" cy="414" rx="77" ry="13" fill="#ffffff"/>
+  <rect id="p09-drip-left" x="417" y="426" width="27" height="60" rx="14" fill="#f6f4f1"/>
+  <rect id="p09-drip-right" x="553" y="426" width="22" height="46" rx="11" fill="#f6f4f1"/>
+
+  <line
+    id="p09-wick"
+    x1="500"
+    y1="381"
+    x2="500"
+    y2="418"
+    stroke="#3a2a9e"
+    stroke-width="13"
+    stroke-linecap="round"
+  />
+
+  <path
+    id="p09-flame-outer"
+    d="M500 224 C536 274 558 315 558 349 C558 379 534 394 500 394 C466 394 442 379 442 349 C442 315 464 274 500 224 Z"
+    fill="#4630c4"
+  />
+  <path
+    id="p09-flame-inner"
+    d="M500 277 C521 307 534 330 534 349 C534 366 520 379 500 379 C480 379 466 366 466 349 C466 330 479 307 500 277 Z"
+    fill="#6b57f0"
+  />
+</svg>
