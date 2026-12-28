@@ -21,13 +21,16 @@ export type ButtonProps = {
  * terms as a native button.
  */
 const baseClasses =
-  'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors disabled:pointer-events-none disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface';
+  'inline-flex items-center justify-center gap-2 rounded-lg border border-transparent font-medium transition-colors disabled:pointer-events-none disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface';
 
 /**
  * Tone per variant; every colour resolves to a token declared in `tailwind.config.ts`. Each variant
  * carries its own hover and active shade, on top of the focus-visible ring and the disabled
  * treatment in `baseClasses`, so all four variants cover the four interaction states. The danger
- * ramp is declared 50-700, so its pressed state reuses the darkest declared shade.
+ * ramp is declared 50-700, so its pressed state reuses the darkest declared shade. Every variant
+ * reserves the same 1px border box declared in `baseClasses`, so buttons of one size share one
+ * height across variants: `secondary` paints that border with `border-strong`, the others leave it
+ * transparent.
  */
 const variantClasses: Record<ButtonVariant, string> = {
   primary: 'bg-brand-600 text-text-inverted hover:bg-brand-700 active:bg-brand-800',
