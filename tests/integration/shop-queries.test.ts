@@ -33,6 +33,7 @@ import {
   createCategory,
   createProduct,
   createProductImage,
+  createProductVariant,
   createShippingRate,
   createShop,
   createUser,
@@ -267,6 +268,7 @@ describe('getShopBySlug', () => {
 
     const storefront = await storefrontFor(shop.slug);
 
+    // The factory creates products without variants, so each row's stock badge reads sold out.
     expect(storefront.products).toEqual([
       {
         id: featured.id,
@@ -279,6 +281,7 @@ describe('getShopBySlug', () => {
         publishedAt: new Date('2024-06-02T00:00:00.000Z'),
         imageUrl: primaryUrl,
         imageAlt: 'Front view',
+        inStock: false,
       },
       {
         id: unlabelledPhoto.id,
@@ -291,6 +294,7 @@ describe('getShopBySlug', () => {
         publishedAt: new Date('2024-06-01T00:00:00.000Z'),
         imageUrl: unlabelledUrl,
         imageAlt: null,
+        inStock: false,
       },
       {
         id: photoLess.id,
@@ -303,7 +307,48 @@ describe('getShopBySlug', () => {
         publishedAt: new Date('2024-05-31T00:00:00.000Z'),
         imageUrl: null,
         imageAlt: null,
+        inStock: false,
       },
+    ]);
+  });
+
+  it('reports a product in stock only while one of its variants holds stock', async () => {
+    const { shop } = await createSellerShop();
+
+    const sellable = await createShopProduct(shop.id, {
+      title: 'Sellable Stoneware Mug',
+      status: 'ACTIVE',
+      publishedAt: new Date('2024-06-03T00:00:00.000Z'),
+    });
+    await createProductVariant({
+      productId: sellable.id,
+      options: { size: 'Small', color: 'Clay' },
+      stock: 3,
+    });
+
+    const soldOut = await createShopProduct(shop.id, {
+      title: 'Sold-out Linen Apron',
+      status: 'ACTIVE',
+      publishedAt: new Date('2024-06-04T00:00:00.000Z'),
+    });
+    await createProductVariant({
+      productId: soldOut.id,
+      options: { size: 'Small', color: 'Clay' },
+      stock: 0,
+    });
+    await createProductVariant({
+      productId: soldOut.id,
+      options: { size: 'Large', color: 'Clay' },
+      stock: 0,
+    });
+
+    const storefront = await storefrontFor(shop.slug);
+
+    // Inventory lives per variant: one variant with stock is enough to keep the card purchasable,
+    // and a product whose every variant sits at zero reads sold out.
+    expect(storefront.products.map((product) => [product.title, product.inStock])).toEqual([
+      ['Sold-out Linen Apron', false],
+      ['Sellable Stoneware Mug', true],
     ]);
   });
 

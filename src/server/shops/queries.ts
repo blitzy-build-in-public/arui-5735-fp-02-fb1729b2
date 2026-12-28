@@ -20,7 +20,10 @@ import { prisma } from '@/lib/prisma';
  */
 const SHOP_PRODUCTS_LIMIT = 24;
 
-/** One active product as the public storefront lists it: its price, rating and primary photo. */
+/**
+ * One active product as the public storefront lists it: its price, rating, primary photo and
+ * whether any variant still holds stock, which is the card's in-stock badge.
+ */
 export type PublicShopProduct = {
   id: string;
   slug: string;
@@ -32,6 +35,7 @@ export type PublicShopProduct = {
   publishedAt: Date | null;
   imageUrl: string | null;
   imageAlt: string | null;
+  inStock: boolean;
 };
 
 /**
@@ -156,6 +160,11 @@ const SHOP_PRODUCT_SELECT = {
     take: 1,
     select: { url: true, altText: true },
   },
+  // Inventory is tracked per variant, so the card's stock badge needs the variant stocks; the
+  // home, search and wishlist card reads fold the same rows the same way.
+  variants: {
+    select: { stock: true },
+  },
 } as const satisfies Prisma.ProductSelect;
 
 /** One shipping rate row: exactly the fields `ShopShippingRate` exposes. */
@@ -235,6 +244,7 @@ export async function getShopBySlug(slug: string): Promise<PublicShop | null> {
       publishedAt: row.publishedAt,
       imageUrl: primaryImage?.url ?? null,
       imageAlt: primaryImage?.altText ?? null,
+      inStock: row.variants.some((variant) => variant.stock > 0),
     };
   });
 

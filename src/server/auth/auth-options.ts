@@ -36,6 +36,32 @@ declare module 'next-auth/jwt' {
  * the one generic `CredentialsSignin` error the login page renders, which keeps the form from
  * telling an attacker whether an address is registered or an account is suspended.
  */
+/**
+ * Transport fields next-auth adds to the credentials callback POST body beside the credentials
+ * themselves. next-auth hands `authorize` that whole body, so these arrive on every real sign-in
+ * and are stripped before the parse below: they belong to next-auth's request envelope, never to
+ * the credential contract. next-auth verifies `csrfToken` before `authorize` runs, so dropping it
+ * costs no protection, and any *other* key a caller adds — a card-shaped field, say — is still
+ * refused by the strict schema.
+ */
+const NEXT_AUTH_TRANSPORT_FIELDS: ReadonlySet<string> = new Set([
+  'csrfToken',
+  'callbackUrl',
+  'redirect',
+  'json',
+]);
+
+/** Narrows the callback body to the keys that can be credentials by dropping next-auth's own fields. */
+function credentialFields(
+  credentials: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!credentials || typeof credentials !== 'object') return credentials;
+
+  return Object.fromEntries(
+    Object.entries(credentials).filter(([key]) => !NEXT_AUTH_TRANSPORT_FIELDS.has(key)),
+  );
+}
+
 const credentialsProvider = CredentialsProvider({
   name: 'Credentials',
   // Only these two fields are declared: next-auth passes the request body through the
@@ -48,8 +74,9 @@ const credentialsProvider = CredentialsProvider({
     credentials: Record<'email' | 'password', string> | undefined,
   ): Promise<User | null> {
     // The schema is strict and its email field trims and lowercases, so this single parse
-    // rejects missing fields, non-strings, malformed addresses and any extra posted key.
-    const parsed = loginSchema.safeParse(credentials);
+    // rejects missing fields, non-strings, malformed addresses and any extra posted key beyond
+    // the next-auth transport fields removed above.
+    const parsed = loginSchema.safeParse(credentialFields(credentials));
     if (!parsed.success) return null;
 
     // The only read of the stored password digest outside the registration write. An explicit

@@ -14,6 +14,7 @@ import {
   CART_COOKIE_NAME,
   MAX_PRODUCT_IMAGES,
   MAX_UPLOAD_BYTES,
+  SHIPPING_SPEEDS,
 } from '@/lib/constants';
 import { env } from '@/lib/env';
 import {
@@ -48,6 +49,14 @@ import {
   uploadedAssetSchema,
 } from '@/lib/validations/product';
 import { reviewSchema } from '@/lib/validations/review';
+import { SEARCH_SORTS, parseSearchParams, searchParamsSchema } from '@/lib/validations/search';
+import {
+  archiveShippingRateSchema,
+  createShopSchema,
+  shippingRateSchema,
+  slugSchema,
+  updateShopSettingsSchema,
+} from '@/lib/validations/shop';
 
 vi.mock('next/headers', () => ({ cookies: vi.fn() }));
 
@@ -67,6 +76,39 @@ function issueAt(schema: z.ZodTypeAny, input: unknown, field: string): z.ZodIssu
 function messageAt(schema: z.ZodTypeAny, input: unknown, field: string): string | undefined {
   return issueAt(schema, input, field)?.message;
 }
+
+/** Parses `input` and returns the output as a plain record, failing the test on a rejection. */
+function parsedRecord(schema: z.ZodTypeAny, input: unknown): Record<string, unknown> {
+  const result = schema.safeParse(input);
+  expect(result.success).toBe(true);
+  return result.success ? (result.data as Record<string, unknown>) : {};
+}
+
+/**
+ * Names every key the given issues report as unrecognized. Zod carries an unknown key on the
+ * `unrecognized_keys` issue's own `keys` list at the object's path rather than as a path segment,
+ * so this is how a refusal is attributed to the offending key rather than to some other field.
+ */
+function unrecognizedKeysOf(issues: z.ZodIssue[]): string[] {
+  return issues.flatMap((issue) => (issue.code === 'unrecognized_keys' ? issue.keys : []));
+}
+
+/**
+ * Card-shaped keys a payment form would carry. Card data never reaches this application - the
+ * Stripe Payment Element collects it inside Stripe's own iframe - so no contract may accept one.
+ */
+const CARD_SHAPED_KEYS = [
+  'cardNumber',
+  'card_number',
+  'cvc',
+  'cvv',
+  'exp',
+  'expiry',
+  'expMonth',
+  'expYear',
+  'cardholderName',
+  'pan',
+] as const;
 
 describe('emailSchema', () => {
   it('trims surrounding whitespace and lowercases the address to one canonical form', () => {
@@ -144,6 +186,25 @@ describe('registerSchema', () => {
     expect(issues.some((issue) => issue.code === 'unrecognized_keys')).toBe(true);
     expect(issues[0]?.code).toBe('unrecognized_keys');
   });
+
+  it.each(['confirmPassword', 'role'])('refuses the %s key the registration form never sends', (key) => {
+    // A client-supplied role would let a registrant ask for ADMIN; the action derives the role
+    // itself, so the key is an unrecognized-key error rather than a stripped field.
+    const issues = issuesOf(registerSchema, { ...valid, [key]: 'ADMIN' });
+
+    expect(issues.some((issue) => issue.code === 'unrecognized_keys')).toBe(true);
+  });
+
+  it('reports field errors for exactly email, name and password', () => {
+    const result = registerSchema.safeParse({ email: 'not-an-email', name: '', password: 'short' });
+
+    expect(result.success).toBe(false);
+    expect(result.success ? {} : Object.keys(result.error.flatten().fieldErrors).sort()).toEqual([
+      'email',
+      'name',
+      'password',
+    ]);
+  });
 });
 
 describe('loginSchema', () => {
@@ -163,6 +224,14 @@ describe('loginSchema', () => {
   it('rejects an unknown key', () => {
     expect(
       issuesOf(loginSchema, { ...valid, rememberMe: true }).some(
+        (issue) => issue.code === 'unrecognized_keys',
+      ),
+    ).toBe(true);
+  });
+
+  it.each(['rememberMe', 'role'])('refuses the %s key the sign-in form never sends', (key) => {
+    expect(
+      issuesOf(loginSchema, { ...valid, [key]: 'ADMIN' }).some(
         (issue) => issue.code === 'unrecognized_keys',
       ),
     ).toBe(true);
@@ -367,7 +436,7 @@ describe('PCI DSS: no schema accepts card-shaped data', () => {
   // Card data never reaches this application: the Payment Element iframe collects
   // it and Stripe returns only a PaymentIntent. A schema that quietly accepted a
   // card-shaped key would be the first place the boundary could leak.
-  const cardKeys = ['cardNumber', 'card_number', 'cvc', 'cvv', 'expMonth', 'expYear', 'cardholderName'];
+  const cardKeys = CARD_SHAPED_KEYS;
   const cardValue = 'card-data-must-never-be-submitted';
 
   const productFormBase = {
@@ -421,7 +490,7 @@ describe('PCI DSS: no schema accepts card-shaped data', () => {
     [
       'shipShopOrderSchema',
       shipShopOrderSchema,
-      { shopOrderId: 'shop-order-1', carrier: 'USPS', trackingNumber: '9400111899223197428490' },
+      { shopOrderId: 'shop-order-1', carrier: CARRIERS[0], trackingNumber: '9400111899223197428490' },
     ],
     ['deliverShopOrderSchema', deliverShopOrderSchema, { shopOrderId: 'shop-order-1' }],
     [
@@ -447,15 +516,82 @@ describe('PCI DSS: no schema accepts card-shaped data', () => {
     ['productFormSchema', productFormSchema, productFormBase],
     ['productStatusSchema', productStatusSchema, { productId: 'product-1', status: 'ACTIVE' }],
     ['productIdSchema', productIdSchema, { productId: 'product-1' }],
+    [
+      'createShopSchema',
+      createShopSchema,
+      {
+        name: 'Clay & Co',
+        slug: 'clay-co',
+        locationCity: 'Portland',
+        locationRegion: 'OR',
+        locationCountry: 'US',
+      },
+    ],
+    [
+      'updateShopSettingsSchema',
+      updateShopSettingsSchema,
+      {
+        name: 'Clay & Co',
+        slug: 'clay-co',
+        locationCity: 'Portland',
+        locationRegion: 'OR',
+        locationCountry: 'US',
+      },
+    ],
+    [
+      'shippingRateSchema',
+      shippingRateSchema,
+      { name: 'Standard post', speed: SHIPPING_SPEEDS[0], priceCents: 599, minDays: 2, maxDays: 5 },
+    ],
+    ['archiveShippingRateSchema', archiveShippingRateSchema, { id: 'rate-1' }],
+    ['searchParamsSchema', searchParamsSchema, {}],
   ];
 
-  it.each(contracts)('%s accepts its own payload and rejects it with any card-shaped key', (_name, schema, base) => {
-    expect(schema.safeParse(base).success).toBe(true);
-    for (const key of cardKeys) {
-      const issues = issuesOf(schema, { ...base, [key]: cardValue });
-      expect(issues.some((issue) => issue.code === 'unrecognized_keys')).toBe(true);
+  it.each(contracts)(
+    '%s accepts its own payload and rejects it with any card-shaped key named in the issues',
+    (_name, schema, base) => {
+      expect(schema.safeParse(base).success).toBe(true);
+      for (const key of cardKeys) {
+        const result = schema.safeParse({ ...base, [key]: cardValue });
+
+        expect(result.success, `${_name} accepts ${key}`).toBe(false);
+        const issues = result.success ? [] : result.error.issues;
+        expect(unrecognizedKeysOf(issues), `${_name} names ${key}`).toContain(key);
+      }
+    },
+  );
+
+  it('accepts no card-shaped key in any exported validation schema (R9)', () => {
+    // One plainly named assertion of the PCI DSS invariant the whole block defends: every
+    // contract rejects a card-shaped key and names that key, so a schema that quietly added
+    // `cardNumber: z.string()` would fail here first.
+    for (const [name, schema, base] of contracts) {
+      for (const key of CARD_SHAPED_KEYS) {
+        const result = schema.safeParse({ ...base, [key]: '4242424242424242' });
+
+        expect(result.success, `${name} refuses ${key}`).toBe(false);
+        expect(
+          unrecognizedKeysOf(result.success ? [] : result.error.issues),
+          `${name} reports ${key}`,
+        ).toContain(key);
+      }
     }
   });
+
+  it.each([
+    ['registerSchema', registerSchema, { email: 'maker@example.com', name: 'Ada Maker', password: 'password123' }],
+    ['loginSchema', loginSchema, { email: 'maker@example.com', password: 'password123' }],
+  ])(
+    '%s names every refused card-shaped key in its flattened field errors',
+    (_name, schema, base) => {
+      for (const key of CARD_SHAPED_KEYS) {
+        const result = schema.safeParse({ ...base, [key]: '4242424242424242' });
+
+        expect(result.success).toBe(false);
+        expect(JSON.stringify(result.success ? {} : result.error.flatten())).toContain(key);
+      }
+    },
+  );
 
   it('declares no card-shaped field in any object schema', () => {
     const objectSchemas: Array<[string, z.ZodTypeAny]> = [
@@ -481,10 +617,16 @@ describe('PCI DSS: no schema accepts card-shaped data', () => {
       ['productFormSchema', productFormSchema],
       ['productStatusSchema', productStatusSchema],
       ['productIdSchema', productIdSchema],
+      ['createShopSchema', createShopSchema],
+      ['updateShopSettingsSchema', updateShopSettingsSchema],
+      ['shippingRateSchema', shippingRateSchema],
+      ['archiveShippingRateSchema', archiveShippingRateSchema],
+      ['searchParamsSchema', searchParamsSchema],
     ];
 
     for (const [name, schema] of objectSchemas) {
-      // `productFormSchema` is refined, so its object shape sits behind the effect.
+      // `productFormSchema` and `shippingRateSchema` are refined and `searchParamsSchema` is
+      // transformed, so their object shapes sit behind the effect.
       const shape =
         schema instanceof z.ZodEffects
           ? (schema.innerType() as z.ZodObject<z.ZodRawShape>).shape
@@ -1460,6 +1602,369 @@ describe('productIdSchema', () => {
         (issue) => issue.code === 'unrecognized_keys',
       ),
     ).toBe(true);
+  });
+});
+
+// src/lib/validations/shop.ts
+const validShop = {
+  name: 'Clay & Co',
+  slug: 'clay-co',
+  locationCity: 'Portland',
+  locationRegion: 'OR',
+  locationCountry: 'US',
+};
+
+const validAsset = {
+  publicId: 'shops/shop-1/banner',
+  url: 'https://res.cloudinary.com/placeholder-cloud/image/upload/banner.jpg',
+};
+
+const validShippingRate = {
+  name: 'Standard post',
+  speed: SHIPPING_SPEEDS[0],
+  priceCents: 599,
+  minDays: 2,
+  maxDays: 5,
+};
+
+describe('slugSchema', () => {
+  it.each(['clay-co', 'clay-co-2', 'ab1', 'a'.repeat(60)])('accepts the slug %j', (slug) => {
+    expect(slugSchema.parse(slug)).toBe(slug);
+  });
+
+  it('canonicalises case and surrounding whitespace into the stored form', () => {
+    // The source lowercases ahead of the pattern check, so a typed 'Clay-Co' is stored as
+    // 'clay-co' rather than refused; the stored value still matches the platform's slug pattern.
+    expect(slugSchema.parse('Clay-Co')).toBe('clay-co');
+    expect(slugSchema.parse('  Clay-Co  ')).toBe('clay-co');
+  });
+
+  it.each(['Bad Slug', 'clay_co', 'clay--co', '-clay', 'clay-', 'clay co'])(
+    'rejects the malformed slug %j',
+    (slug) => {
+      expect(issuesOf(slugSchema, slug).length).toBeGreaterThan(0);
+    },
+  );
+
+  it('bounds the slug between three and sixty characters', () => {
+    expect(issuesOf(slugSchema, 'ab').length).toBeGreaterThan(0);
+    expect(slugSchema.parse('abc')).toBe('abc');
+    expect(issuesOf(slugSchema, 'a'.repeat(61)).length).toBeGreaterThan(0);
+  });
+});
+
+const shopContracts: Array<[string, z.ZodTypeAny]> = [
+  ['createShopSchema', createShopSchema],
+  ['updateShopSettingsSchema', updateShopSettingsSchema],
+];
+
+describe.each(shopContracts)('%s', (_name, schema) => {
+  it('accepts the identity and location of a storefront', () => {
+    expect(parsedRecord(schema, validShop)).toEqual(validShop);
+  });
+
+  it('trims every supplied text field', () => {
+    expect(
+      parsedRecord(schema, {
+        ...validShop,
+        name: '  Clay & Co  ',
+        locationCity: '  Portland  ',
+        locationRegion: '  OR  ',
+        locationCountry: '  US  ',
+      }),
+    ).toEqual(validShop);
+  });
+
+  it('bounds the shop name between two and eighty characters', () => {
+    expect(issueAt(schema, { ...validShop, name: 'A' }, 'name')).toBeDefined();
+    expect(parsedRecord(schema, { ...validShop, name: 'a'.repeat(80) }).name).toHaveLength(80);
+    expect(issueAt(schema, { ...validShop, name: 'a'.repeat(81) }, 'name')).toBeDefined();
+  });
+
+  it('requires a slug that satisfies the storefront pattern', () => {
+    expect(issueAt(schema, { ...validShop, slug: 'Bad Slug' }, 'slug')).toBeDefined();
+    expect(issueAt(schema, { ...validShop, slug: 'ab' }, 'slug')).toBeDefined();
+    expect(parsedRecord(schema, { ...validShop, slug: 'Clay-Co' }).slug).toBe('clay-co');
+  });
+
+  it('treats an absent, empty or blank about section as absent', () => {
+    expect(parsedRecord(schema, validShop).about).toBeUndefined();
+    expect(parsedRecord(schema, { ...validShop, about: '' }).about).toBeUndefined();
+    expect(parsedRecord(schema, { ...validShop, about: '   ' }).about).toBeUndefined();
+    expect(parsedRecord(schema, { ...validShop, about: '  Thrown by hand.  ' }).about).toBe(
+      'Thrown by hand.',
+    );
+  });
+
+  it('bounds the about section at 2000 characters', () => {
+    expect(parsedRecord(schema, { ...validShop, about: 'a'.repeat(2000) }).about).toHaveLength(2000);
+    expect(issueAt(schema, { ...validShop, about: 'a'.repeat(2001) }, 'about')).toBeDefined();
+  });
+
+  it('requires every location field and bounds the country name', () => {
+    for (const field of ['locationCity', 'locationRegion', 'locationCountry'] as const) {
+      expect(issueAt(schema, { ...validShop, [field]: '' }, field), field).toBeDefined();
+    }
+    expect(issueAt(schema, { ...validShop, locationCountry: 'a'.repeat(57) }, 'locationCountry')).toBeDefined();
+  });
+
+  it('accepts the optional banner and logo assets and refuses a look-alike host', () => {
+    expect(parsedRecord(schema, { ...validShop, banner: validAsset, logo: validAsset })).toEqual({
+      ...validShop,
+      banner: validAsset,
+      logo: validAsset,
+    });
+    expect(
+      issuesOf(schema, {
+        ...validShop,
+        banner: { ...validAsset, url: 'https://res.cloudinary.com.evil.example/image/upload/banner' },
+      }).some((issue) => issue.path.join('.') === 'banner.url'),
+    ).toBe(true);
+  });
+
+  it('accepts no owner, shop id or Connect capability from the client', () => {
+    // Ownership comes from the session and the capability flags are written only by the Stripe
+    // webhook, so every one of these keys is an unrecognized-key error rather than a stripped field.
+    for (const key of [
+      'shopId',
+      'ownerId',
+      'stripeAccountId',
+      'stripeChargesEnabled',
+      'stripePayoutsEnabled',
+    ]) {
+      expect(
+        issuesOf(schema, { ...validShop, [key]: 'client-supplied' }).some(
+          (issue) => issue.code === 'unrecognized_keys',
+        ),
+        key,
+      ).toBe(true);
+    }
+  });
+});
+
+describe('shippingRateSchema', () => {
+  it('accepts a rate without an id and one that updates an existing rate', () => {
+    expect(shippingRateSchema.parse(validShippingRate)).toEqual(validShippingRate);
+    expect(shippingRateSchema.parse({ ...validShippingRate, id: 'rate-1' })).toEqual({
+      ...validShippingRate,
+      id: 'rate-1',
+    });
+  });
+
+  it.each([...SHIPPING_SPEEDS])('accepts the %s speed', (speed) => {
+    expect(shippingRateSchema.parse({ ...validShippingRate, speed }).speed).toBe(speed);
+  });
+
+  it.each(['OVERNIGHT', 'standard', 'PRIORITY_MAIL', ''])('rejects the speed %j', (speed) => {
+    expect(issueAt(shippingRateSchema, { ...validShippingRate, speed }, 'speed')).toBeDefined();
+  });
+
+  it('bounds the rate name between two and sixty characters', () => {
+    expect(issueAt(shippingRateSchema, { ...validShippingRate, name: 'A' }, 'name')).toBeDefined();
+    expect(shippingRateSchema.parse({ ...validShippingRate, name: 'a'.repeat(60) }).name).toHaveLength(60);
+    expect(issueAt(shippingRateSchema, { ...validShippingRate, name: 'a'.repeat(61) }, 'name')).toBeDefined();
+  });
+
+  it('coerces the delivery window the form submits as text', () => {
+    expect(shippingRateSchema.parse({ ...validShippingRate, minDays: '2', maxDays: '5' })).toEqual(
+      validShippingRate,
+    );
+  });
+
+  it('accepts a window whose minimum equals its maximum', () => {
+    expect(shippingRateSchema.parse({ ...validShippingRate, minDays: 3, maxDays: 3 })).toEqual({
+      ...validShippingRate,
+      minDays: 3,
+      maxDays: 3,
+    });
+  });
+
+  it('reports an inverted window on maxDays, the field the seller corrects', () => {
+    const input = { ...validShippingRate, minDays: 6, maxDays: 5 };
+
+    expect(messageAt(shippingRateSchema, input, 'maxDays')).toBe(
+      'Maximum days must be at least the minimum days',
+    );
+  });
+
+  it('bounds each end of the window between zero and 365 whole days', () => {
+    expect(issueAt(shippingRateSchema, { ...validShippingRate, minDays: -1 }, 'minDays')).toBeDefined();
+    expect(issueAt(shippingRateSchema, { ...validShippingRate, maxDays: 366 }, 'maxDays')).toBeDefined();
+    expect(issueAt(shippingRateSchema, { ...validShippingRate, minDays: 1.5 }, 'minDays')).toBeDefined();
+    expect(
+      shippingRateSchema.parse({ ...validShippingRate, minDays: '0', maxDays: '0' }).maxDays,
+    ).toBe(0);
+  });
+
+  it('shares the price floor and the dollar-string conversion of a product price', () => {
+    expect(shippingRateSchema.parse({ ...validShippingRate, priceCents: '5.99' }).priceCents).toBe(599);
+    expect(messageAt(shippingRateSchema, { ...validShippingRate, priceCents: '0.99' }, 'priceCents')).toBe(
+      'Price must be at least $1.00',
+    );
+    expect(issueAt(shippingRateSchema, { ...validShippingRate, priceCents: 'free' }, 'priceCents')).toBeDefined();
+  });
+
+  it('rejects an unknown key', () => {
+    expect(
+      issuesOf(shippingRateSchema, { ...validShippingRate, shopId: 'shop-1' }).some(
+        (issue) => issue.code === 'unrecognized_keys',
+      ),
+    ).toBe(true);
+  });
+});
+
+describe('archiveShippingRateSchema', () => {
+  it('accepts the id of the rate to retire', () => {
+    expect(archiveShippingRateSchema.parse({ id: 'rate-1' })).toEqual({ id: 'rate-1' });
+  });
+
+  it('requires a non-empty id and rejects an unknown key', () => {
+    expect(issueAt(archiveShippingRateSchema, { id: '' }, 'id')).toBeDefined();
+    expect(issueAt(archiveShippingRateSchema, {}, 'id')).toBeDefined();
+    expect(
+      issuesOf(archiveShippingRateSchema, { id: 'rate-1', isActive: false }).some(
+        (issue) => issue.code === 'unrecognized_keys',
+      ),
+    ).toBe(true);
+  });
+});
+
+// src/lib/validations/search.ts
+describe('searchParamsSchema', () => {
+  it('resolves an empty query to the default sort and the first page', () => {
+    expect(searchParamsSchema.parse({})).toEqual({ sort: 'newest', page: 1 });
+  });
+
+  it('maps every filter onto the typed query and the price bounds onto cents', () => {
+    expect(
+      searchParamsSchema.parse({
+        q: '  stoneware mug  ',
+        category: 'ceramics',
+        minPrice: '10',
+        maxPrice: '99.99',
+        minRating: '4',
+        shippingSpeed: SHIPPING_SPEEDS[1],
+        location: '  Portland  ',
+        sort: 'price_asc',
+        page: '3',
+      }),
+    ).toEqual({
+      q: 'stoneware mug',
+      category: 'ceramics',
+      minPriceCents: 1000,
+      maxPriceCents: 9999,
+      minRating: 4,
+      shippingSpeed: SHIPPING_SPEEDS[1],
+      location: 'Portland',
+      sort: 'price_asc',
+      page: 3,
+    });
+  });
+
+  it.each([...SEARCH_SORTS])('accepts the %s sort order', (sort) => {
+    expect(searchParamsSchema.parse({ sort }).sort).toBe(sort);
+  });
+
+  it('falls back to the default sort and first page for an unparseable value', () => {
+    expect(searchParamsSchema.parse({ sort: 'cheapest' })).toEqual({ sort: 'newest', page: 1 });
+    expect(searchParamsSchema.parse({ page: '0' })).toEqual({ sort: 'newest', page: 1 });
+    expect(searchParamsSchema.parse({ page: 'last' })).toEqual({ sort: 'newest', page: 1 });
+  });
+
+  it('accepts a deep page number rather than capping pagination in the schema', () => {
+    expect(searchParamsSchema.parse({ page: '999' }).page).toBe(999);
+  });
+
+  it.each([
+    ['a word', 'twelve dollars'],
+    ['a negative amount', '-5'],
+    ['a comma decimal', '12,50'],
+    ['more than two decimals', '12.345'],
+  ])('degrades the unparseable price %s to absent instead of failing the request', (_label, price) => {
+    expect(searchParamsSchema.parse({ minPrice: price, maxPrice: price })).toEqual({
+      sort: 'newest',
+      page: 1,
+    });
+  });
+
+  it('accepts a zero minimum price, because the floor is a catalogue rule not a filter rule', () => {
+    expect(searchParamsSchema.parse({ minPrice: '0', maxPrice: '0' }).minPriceCents).toBe(0);
+  });
+
+  it('drops a blank or malformed filter rather than erroring the search page', () => {
+    expect(searchParamsSchema.parse({ q: '', category: '', location: '' })).toEqual({
+      sort: 'newest',
+      page: 1,
+    });
+    expect(searchParamsSchema.parse({ category: 'Bad Slug' })).toEqual({ sort: 'newest', page: 1 });
+  });
+
+  it('drops a rating outside the one-to-five star scale and keeps one inside it', () => {
+    expect(searchParamsSchema.parse({ minRating: '0' })).toEqual({ sort: 'newest', page: 1 });
+    expect(searchParamsSchema.parse({ minRating: '6' })).toEqual({ sort: 'newest', page: 1 });
+    expect(searchParamsSchema.parse({ minRating: '5' }).minRating).toBe(5);
+    expect(searchParamsSchema.parse({ minRating: '1' }).minRating).toBe(1);
+  });
+
+  it('drops a shipping speed outside the three the catalogue offers', () => {
+    expect(searchParamsSchema.parse({ shippingSpeed: 'OVERNIGHT' })).toEqual({
+      sort: 'newest',
+      page: 1,
+    });
+  });
+});
+
+describe('parseSearchParams', () => {
+  it('returns the defaults for a query string with no parameters', () => {
+    expect(parseSearchParams({})).toEqual({ sort: 'newest', page: 1 });
+  });
+
+  it('picks the known query keys and drops the rest of the URL', () => {
+    expect(
+      parseSearchParams({ q: 'mug', sort: 'price_desc', page: '2', utm_source: 'newsletter' }),
+    ).toEqual({ q: 'mug', sort: 'price_desc', page: 2 });
+  });
+
+  it('takes the first entry of a repeated parameter', () => {
+    expect(parseSearchParams({ q: ['mug', 'bowl'], minRating: ['4', '1'] })).toEqual({
+      q: 'mug',
+      minRating: 4,
+      sort: 'newest',
+      page: 1,
+    });
+  });
+
+  it('skips an absent or blank value so a cleared filter narrows nothing', () => {
+    expect(parseSearchParams({ q: '', minPrice: '', location: '' })).toEqual({
+      sort: 'newest',
+      page: 1,
+    });
+  });
+
+  it('carries every filter the URL supplies into one typed query', () => {
+    expect(
+      parseSearchParams({
+        q: 'mug',
+        category: 'ceramics',
+        minPrice: '15.50',
+        maxPrice: '40',
+        minRating: '3',
+        shippingSpeed: SHIPPING_SPEEDS[2],
+        location: 'Portland',
+        sort: 'rating_desc',
+        page: '4',
+      }),
+    ).toEqual({
+      q: 'mug',
+      category: 'ceramics',
+      minPriceCents: 1550,
+      maxPriceCents: 4000,
+      minRating: 3,
+      shippingSpeed: SHIPPING_SPEEDS[2],
+      location: 'Portland',
+      sort: 'rating_desc',
+      page: 4,
+    });
   });
 });
 
