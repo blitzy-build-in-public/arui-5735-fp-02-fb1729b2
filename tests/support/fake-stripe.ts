@@ -9,11 +9,14 @@ import Stripe from 'stripe';
 import type { StripeClient } from '@/lib/stripe';
 
 /**
- * The signing secret tests sign webhook payloads with. It is the same literal
- * `tests/support/test-env.ts` assigns to `STRIPE_WEBHOOK_SECRET`, so a payload
- * signed with it verifies inside a service that reads `env.STRIPE_WEBHOOK_SECRET`.
+ * The signing secret tests sign webhook payloads with. `tests/support/test-env.ts`
+ * is the first Vitest setup file, so it has already filled `STRIPE_WEBHOOK_SECRET`
+ * when this module loads, and it leaves a value the environment exports alone.
+ * Deriving the constant from the configured value keeps a payload signed here
+ * verifiable inside a service that reads `env.STRIPE_WEBHOOK_SECRET`; the
+ * fallback is the placeholder `test-env.ts` assigns.
  */
-export const TEST_WEBHOOK_SECRET = 'whsec_placeholder';
+export const TEST_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET ?? 'whsec_placeholder';
 
 /** Signs a webhook payload the way Stripe does, with the SDK's own test-header helper. */
 export function signStripeWebhookPayload(
@@ -94,8 +97,7 @@ export interface FakePaymentMethod {
 
 /**
  * A stored PaymentIntent holding the fields this application reads. It omits
- * the rest of the SDK's object shape on purpose: the application creates
- * intents with `automatic_payment_methods.enabled` and never sets
+ * the rest of the SDK's object shape on purpose: the application never sets
  * `payment_method_types`, so that field is absent here too.
  */
 export interface FakePaymentIntent {
@@ -106,7 +108,12 @@ export interface FakePaymentIntent {
   status: Stripe.PaymentIntent.Status;
   client_secret: string;
   metadata: Record<string, string>;
-  automatic_payment_methods: { enabled: boolean };
+  /**
+   * Present only when the create request set it: Stripe enables automatic
+   * payment methods only when asked, so an intent created without the flag
+   * must not read as enabled here.
+   */
+  automatic_payment_methods?: { enabled: boolean };
   amount_received?: number;
   /** Expanded latest charge, set once display-only card data has been patched on. */
   latest_charge?: FakeCharge | null;
@@ -216,6 +223,26 @@ function normaliseMetadata(metadata: Stripe.MetadataParam | undefined): Record<s
   return normalised;
 }
 
+/**
+ * Serialises a call's arguments with object keys in sorted order, so two calls
+ * sending the same parameters compare equal however their keys were ordered.
+ * The idempotency cache compares a repeated key's parameters against this.
+ */
+function canonicalise(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'undefined';
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalise(item)).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, item]) => item !== undefined)
+    .sort(([left], [right]) => Number(left > right) - Number(left < right));
+  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalise(item)}`).join(',')}}`;
+}
+
+/** A cached idempotent response: the parameters it was produced from and the result. */
+interface CachedIdempotentResult {
+  params: string;
+  result: unknown;
+}
+
 /** The error summary a {@link FakeStripeCall} carries for a failed call. */
 function describeError(error: unknown): { type: string; code?: string; message: string } {
   if (error instanceof FakeStripeError) {
@@ -250,8 +277,12 @@ function asStripeObject<T>(value: object): T {
 /**
  * A hand-written double for the Stripe method groups this application calls.
  * It records every attempted call, replays the first result for a repeated
- * idempotency key without allocating a second object, and can be told to fail a
- * named operation once or until its failures are cleared.
+ * idempotency key without allocating a second object, refuses a repeated key
+ * whose parameters differ as Stripe does, and can be told to fail a named
+ * operation once or until its failures are cleared.
+ *
+ * `implements StripeClient` is the compile-time guard: if the port gains a
+ * member this double lacks, `tsc` fails here rather than in a test.
  */
 export class FakeStripeClient implements StripeClient {
   /** Every attempted call in order, replays and failures included. */
@@ -321,7 +352,7 @@ export class FakeStripeClient implements StripeClient {
   /** Armed persistent failures, one per operation. */
   private readonly persistentFailures = new Map<string, FakeStripeError>();
   /** Results of successful calls, keyed by operation and idempotency key. */
-  private readonly idempotencyCache = new Map<string, unknown>();
+  private readonly idempotencyCache = new Map<string, CachedIdempotentResult>();
   /** Id counters, one per object prefix, so ids restart at 1 on `reset`. */
   private readonly counters = new Map<string, number>();
   private readonly intents = new Map<string, FakePaymentIntent>();
@@ -330,9 +361,9 @@ export class FakeStripeClient implements StripeClient {
 
   /**
    * @param webhookSecret the signing secret this double is configured with; the
-   * default is the placeholder `tests/support/test-env.ts` assigns to
-   * `STRIPE_WEBHOOK_SECRET`. Verification itself always uses the secret the
-   * caller passes, exactly as the SDK does.
+   * default is {@link TEST_WEBHOOK_SECRET}, the configured `STRIPE_WEBHOOK_SECRET`
+   * with the test placeholder as its fallback. Verification itself always uses
+   * the secret the caller passes, exactly as the SDK does.
    */
   constructor(webhookSecret: string = TEST_WEBHOOK_SECRET) {
     this.webhookSecret = webhookSecret;
@@ -458,14 +489,7 @@ export class FakeStripeClient implements StripeClient {
 
   /** Flips the capability flags on a stored connected account before a capability sync. */
   patchAccount(id: string, patch: FakeAccountPatch): FakeAccount {
-    const account = this.accountsById.get(id);
-    if (account === undefined) {
-      throw new FakeStripeError(`No such account: ${id}`, {
-        type: 'invalid_request_error',
-        code: 'resource_missing',
-      });
-    }
-    return Object.assign(account, patch);
+    return Object.assign(this.requireAccount(id), patch);
   }
 
   // ---------------------------------------------------------------------------
@@ -475,8 +499,11 @@ export class FakeStripeClient implements StripeClient {
   /**
    * Records one attempted call, honours its idempotency key, and throws any
    * failure armed for the operation. The record is appended in every outcome,
-   * so `calls` is the complete attempt log; only a successful first attempt
-   * populates the idempotency cache, so a retry after a failure can succeed.
+   * so `calls` is the complete attempt log. A repeated key replays the first
+   * result only when it carries the same parameters, because Stripe answers a
+   * key reused for a different request with an `idempotency_error`. Only a
+   * successful first attempt populates the cache, so a retry after a failure
+   * can succeed.
    */
   private async invoke<T>(
     operation: string,
@@ -485,29 +512,60 @@ export class FakeStripeClient implements StripeClient {
     perform: () => T,
   ): Promise<T> {
     const idempotencyKey = options?.idempotencyKey;
-    const cacheKey = idempotencyKey === undefined ? undefined : `${operation}\u0000${idempotencyKey}`;
 
     const failure = this.takeFailure(operation);
-    if (failure !== undefined) {
-      this.calls.push({ operation, args, idempotencyKey, error: describeError(failure) });
-      throw failure;
-    }
+    if (failure !== undefined) this.abortWithFailure(operation, args, failure, idempotencyKey);
 
-    if (cacheKey !== undefined && this.idempotencyCache.has(cacheKey)) {
+    const params = canonicalise(args);
+    if (idempotencyKey !== undefined) {
+      const cacheKey = `${operation}\u0000${idempotencyKey}`;
       const cached = this.idempotencyCache.get(cacheKey);
-      this.calls.push({ operation, args, idempotencyKey, replayed: true, result: cached });
-      return cached as T;
+      if (cached !== undefined) {
+        if (cached.params !== params) {
+          const error = new FakeStripeError(
+            `Keys for idempotent requests can only be used with the same parameters they were first used with. Try using a key other than '${idempotencyKey}' if you meant to execute a different request.`,
+            { type: 'idempotency_error', statusCode: 400 },
+          );
+          // The cached entry is left in place: Stripe keeps the first request's
+          // result for that key and only refuses this differing call.
+          this.calls.push({ operation, args, idempotencyKey, error: describeError(error) });
+          throw error;
+        }
+        this.calls.push({ operation, args, idempotencyKey, replayed: true, result: cached.result });
+        return cached.result as T;
+      }
     }
 
     try {
       const result = perform();
-      if (cacheKey !== undefined) this.idempotencyCache.set(cacheKey, result);
+      if (idempotencyKey !== undefined) {
+        this.idempotencyCache.set(`${operation}\u0000${idempotencyKey}`, { params, result });
+      }
       this.calls.push({ operation, args, idempotencyKey, result });
       return result;
     } catch (error) {
       this.calls.push({ operation, args, idempotencyKey, error: describeError(error) });
       throw error;
     }
+  }
+
+  /**
+   * Records an attempted call that an armed failure aborted, then throws that
+   * failure. The record is appended before the throw, so the attempt log is
+   * complete either way.
+   */
+  private abortWithFailure(
+    operation: string,
+    args: unknown[],
+    failure: FakeStripeError,
+    idempotencyKey?: string,
+  ): never {
+    this.calls.push(
+      idempotencyKey === undefined
+        ? { operation, args, error: describeError(failure) }
+        : { operation, args, idempotencyKey, error: describeError(failure) },
+    );
+    throw failure;
   }
 
   /** Consumes a single-shot failure for the operation, then falls through to a persistent one. */
@@ -540,6 +598,34 @@ export class FakeStripeClient implements StripeClient {
     return intent;
   }
 
+  /** Reads a stored Transfer or throws the SDK's resource-missing failure. */
+  private requireTransfer(id: string): FakeTransfer {
+    const transfer = this.transfersById.get(id);
+    if (transfer === undefined) {
+      throw new FakeStripeError(`No such transfer: ${id}`, {
+        type: 'invalid_request_error',
+        code: 'resource_missing',
+      });
+    }
+    return transfer;
+  }
+
+  /**
+   * Reads a stored connected account or throws the SDK's resource-missing
+   * failure. `resource` is the name Stripe uses for the reference in the
+   * request: a transfer's account is reported as a `destination`.
+   */
+  private requireAccount(id: string, resource: 'account' | 'destination' = 'account'): FakeAccount {
+    const account = this.accountsById.get(id);
+    if (account === undefined) {
+      throw new FakeStripeError(`No such ${resource}: ${id}`, {
+        type: 'invalid_request_error',
+        code: 'resource_missing',
+      });
+    }
+    return account;
+  }
+
   // ---------------------------------------------------------------------------
   // Stripe operations
   // ---------------------------------------------------------------------------
@@ -558,8 +644,12 @@ export class FakeStripeClient implements StripeClient {
         status: 'requires_payment_method',
         client_secret: `${id}_secret`,
         metadata: normaliseMetadata(params.metadata),
-        automatic_payment_methods: { enabled: params.automatic_payment_methods?.enabled ?? true },
       };
+      // Stripe leaves the field off an intent whose create request omitted it,
+      // so a checkout service that forgets to enable it stays visible to a test.
+      if (params.automatic_payment_methods !== undefined) {
+        intent.automatic_payment_methods = { enabled: params.automatic_payment_methods.enabled };
+      }
       this.intents.set(id, intent);
       return asStripeObject<Stripe.Response<Stripe.PaymentIntent>>(intent);
     });
@@ -616,7 +706,9 @@ export class FakeStripeClient implements StripeClient {
     const params = isOptions ? undefined : paramsOrOptions;
     return this.invoke('refunds.create', params === undefined ? [] : [params], requestOptions, () => {
       const intentId = params?.payment_intent ?? null;
-      const intent = intentId === null ? undefined : this.intents.get(intentId);
+      // A named intent must exist, as Stripe answers resource_missing for an
+      // unknown one; a refund naming no intent keeps the fallbacks below.
+      const intent = intentId === null ? undefined : this.requireIntent(intentId);
       const refund: FakeRefund = {
         id: this.nextId('re'),
         object: 'refund',
@@ -635,6 +727,7 @@ export class FakeStripeClient implements StripeClient {
     options?: Stripe.RequestOptions,
   ): Promise<Stripe.Response<Stripe.Transfer>> {
     return this.invoke('transfers.create', [params], options, () => {
+      this.requireAccount(params.destination, 'destination');
       const transfer: FakeTransfer = {
         id: this.nextId('tr'),
         object: 'transfer',
@@ -661,12 +754,12 @@ export class FakeStripeClient implements StripeClient {
       params === undefined ? [id] : [id, params],
       requestOptions,
       () => {
-        const transfer = this.transfersById.get(id);
+        const transfer = this.requireTransfer(id);
         const reversal: FakeTransferReversal = {
           id: this.nextId('trr'),
           object: 'transfer_reversal',
           // An amount omitted from the request reverses the whole transfer.
-          amount: params?.amount ?? transfer?.amount ?? 0,
+          amount: params?.amount ?? transfer.amount,
           transfer: id,
         };
         return asStripeObject<Stripe.Response<Stripe.TransferReversal>>(reversal);
@@ -685,7 +778,9 @@ export class FakeStripeClient implements StripeClient {
       const account: FakeAccount = {
         id: this.nextId('acct'),
         object: 'account',
-        type: params?.type ?? 'express',
+        // Stripe leaves the type to the caller and reports an account created
+        // without one as standard, so the double must not invent Express.
+        type: params?.type ?? 'standard',
         charges_enabled: false,
         payouts_enabled: false,
         details_submitted: false,
@@ -716,13 +811,7 @@ export class FakeStripeClient implements StripeClient {
           type: 'invalid_request_error',
         });
       }
-      const account = this.accountsById.get(id);
-      if (account === undefined) {
-        throw new FakeStripeError(`No such account: ${id}`, {
-          type: 'invalid_request_error',
-          code: 'resource_missing',
-        });
-      }
+      const account = this.requireAccount(id);
       return asStripeObject<Stripe.Response<Stripe.Account>>(account);
     });
   }
@@ -732,6 +821,7 @@ export class FakeStripeClient implements StripeClient {
     options?: Stripe.RequestOptions,
   ): Promise<Stripe.Response<Stripe.AccountLink>> {
     return this.invoke('accountLinks.create', [params], options, () => {
+      this.requireAccount(params.account);
       const link: FakeAccountLink = {
         object: 'account_link',
         url: `https://connect.stripe.test/onboarding/${params.account}`,
@@ -746,7 +836,9 @@ export class FakeStripeClient implements StripeClient {
    * Delegates to the SDK's real signature check, so a payload signed with the
    * same secret verifies and a tampered payload or a wrong secret throws: only
    * the transport is fake. The signing secret is left out of the recorded
-   * arguments so a call log never carries a credential.
+   * arguments so a call log never carries a credential. A failure armed for
+   * `webhooks.constructEvent` fires here as it does for every other operation;
+   * the method stays synchronous because the SDK's `constructEvent` is.
    */
   private verifyWebhookSignature(
     payload: string | Buffer,
@@ -757,6 +849,8 @@ export class FakeStripeClient implements StripeClient {
     receivedAt?: number,
   ): Stripe.Event {
     const args: unknown[] = [payload, header];
+    const failure = this.takeFailure('webhooks.constructEvent');
+    if (failure !== undefined) this.abortWithFailure('webhooks.constructEvent', args, failure);
     try {
       const event = Stripe.webhooks.constructEvent(
         payload,
@@ -774,14 +868,4 @@ export class FakeStripeClient implements StripeClient {
     }
   }
 }
-
-/**
- * Compile-time proof that the double is assignable to the client type domain
- * services accept. If the fake drifts from `StripeClient`, this resolves to
- * `never` and the check fails at `tsc` instead of at a test that would
- * otherwise need a cast.
- */
-export type FakeStripeClientSatisfiesStripeClient = FakeStripeClient extends StripeClient
-  ? true
-  : never;
 

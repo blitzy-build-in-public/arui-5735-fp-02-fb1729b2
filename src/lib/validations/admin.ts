@@ -13,12 +13,18 @@ import { z } from 'zod';
 /** Platform commission in basis points for `updatePlatformFeeAction`; 0–5000 inclusive (1500 = 15.00%). */
 export const platformFeeSchema = z
   .object({
-    // The fee form submits the field as text, so the numeric string is coerced before the integer bounds apply.
-    bps: z.coerce
-      .number()
-      .int()
-      .min(0, 'Commission must be between 0 and 5000 basis points')
-      .max(5000, 'Commission must be between 0 and 5000 basis points'),
+    // The fee form submits the field as text, so a digit string is accepted and parsed. A blank or null value is
+    // rejected instead of coerced, because Number('') === 0 would silently set the commission to 0.00%.
+    bps: z
+      .union([z.number().int(), z.string().trim().regex(/^\d+$/)])
+      .transform((value) => (typeof value === 'number' ? value : Number(value)))
+      .pipe(
+        z
+          .number()
+          .int()
+          .min(0, 'Commission must be between 0 and 5000 basis points')
+          .max(5000, 'Commission must be between 0 and 5000 basis points'),
+      ),
   })
   .strict();
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { MAX_PRODUCT_IMAGES } from '@/lib/constants';
+import { ALLOWED_IMAGE_FORMATS, MAX_PRODUCT_IMAGES, MAX_UPLOAD_BYTES } from '@/lib/constants';
 import {
   priceCentsSchema,
   productFormSchema,
@@ -79,6 +79,13 @@ describe('priceCentsSchema', () => {
     expect(issuesOf(priceCentsSchema, input).length).toBeGreaterThan(0);
   });
 
+  it('accepts the int4 ceiling and rejects a value above it, numeric or string', () => {
+    expect(priceCentsSchema.parse(2147483647)).toBe(2147483647);
+    expect(priceCentsSchema.parse('21474836.47')).toBe(2147483647);
+    expect(messageAt(priceCentsSchema, 2147483648, '')).toBe('Price is too large');
+    expect(messageAt(priceCentsSchema, '21474836.48', '')).toBe('Price is too large');
+  });
+
   it.each(['abc', '12.345', '1e3', '-5', '12,50', '$12.50', '12.', '99999999999999999999'])(
     'rejects the unparseable dollar string %j with the documented message',
     (input) => {
@@ -97,6 +104,8 @@ describe('priceCentsSchema', () => {
 
 describe('uploadedAssetSchema', () => {
   const valid = { publicId: 'shops/shop-1/mug', url: 'https://res.cloudinary.com/x/image/upload/mug' };
+  /** The accepted url padded to `length` characters, so a length bound is pinned on a valid shape. */
+  const urlOfLength = (length: number) => `${valid.url}${'a'.repeat(length - valid.url.length)}`;
 
   it('accepts the two required identifiers and resolves omitted dimensions to absent', () => {
     const parsed = uploadedAssetSchema.parse(valid);
@@ -118,12 +127,14 @@ describe('uploadedAssetSchema', () => {
     ['an empty public id', { ...valid, publicId: '' }],
     ['a public id over 255 characters', { ...valid, publicId: 'a'.repeat(256) }],
     ['an empty url', { ...valid, url: '' }],
-    ['a url over 2048 characters', { ...valid, url: `https://x/${'a'.repeat(2040)}` }],
+    ['a url over 2048 characters', { ...valid, url: urlOfLength(2049) }],
     ['a zero width', { ...valid, width: 0 }],
     ['a negative width', { ...valid, width: -1 }],
     ['a fractional width', { ...valid, width: 100.5 }],
+    ['a width above the int4 ceiling', { ...valid, width: 2147483648 }],
     ['a zero height', { ...valid, height: 0 }],
     ['a fractional height', { ...valid, height: 2.5 }],
+    ['a height above the int4 ceiling', { ...valid, height: 2147483648 }],
     ['a missing public id', { url: valid.url }],
     ['a missing url', { publicId: valid.publicId }],
   ])('rejects %s', (_label, input) => {
@@ -131,9 +142,12 @@ describe('uploadedAssetSchema', () => {
   });
 
   it('accepts both identifiers at their maximum lengths', () => {
-    expect(uploadedAssetSchema.parse({ publicId: 'a'.repeat(255), url: 'a'.repeat(2048) })).toMatchObject({
+    const url = urlOfLength(2048);
+
+    expect(url).toHaveLength(2048);
+    expect(uploadedAssetSchema.parse({ publicId: 'a'.repeat(255), url })).toMatchObject({
       publicId: 'a'.repeat(255),
-      url: 'a'.repeat(2048),
+      url,
     });
   });
 
@@ -141,6 +155,52 @@ describe('uploadedAssetSchema', () => {
     const issues = issuesOf(uploadedAssetSchema, { ...valid, cloudName: 'placeholder-cloud' });
 
     expect(issues.some((issue) => issue.code === 'unrecognized_keys')).toBe(true);
+  });
+
+  it.each([
+    ['a Cloudinary delivery URL', 'https://res.cloudinary.com/placeholder-cloud/image/upload/shops/shop-1/mug.jpg'],
+    [
+      'a transformed Cloudinary delivery URL',
+      'https://res.cloudinary.com/placeholder-cloud/image/upload/f_auto,q_auto,c_fill,w_800/shops/shop-1/mug.jpg',
+    ],
+    ['a seeded product placeholder', '/seed/product-02.svg'],
+    ['a seeded shop logo placeholder', '/seed/shop-logo-01.svg'],
+  ])('accepts %s as a url', (_label, url) => {
+    expect(uploadedAssetSchema.parse({ ...valid, url }).url).toBe(url);
+  });
+
+  it.each([
+    ['a foreign host', 'https://attacker.example/pixel.gif'],
+    ['plain http on the Cloudinary host', 'http://res.cloudinary.com/x/image/upload/mug'],
+    ['a look-alike host', 'https://res.cloudinary.com.evil.example/x/image/upload/mug'],
+    ['a bare Cloudinary host', 'https://res.cloudinary.com/'],
+    ['a Cloudinary URL with no delivery path', 'https://res.cloudinary.com/x/mug'],
+    ['an empty delivery path', 'https://res.cloudinary.com/x/image/upload/'],
+    ['a seeded path with an extra segment', '/seed/nested/product-02.svg'],
+    ['a seeded path that is not an svg', '/seed/product-02.png'],
+  ])('rejects %s on the url field', (_label, url) => {
+    expect(issueAt(uploadedAssetSchema, { ...valid, url }, 'url')).toBeDefined();
+  });
+
+  it('treats the byte size and format as optional and accepts the upload cap', () => {
+    const parsed = uploadedAssetSchema.parse(valid);
+
+    expect(parsed.bytes).toBeUndefined();
+    expect(parsed.format).toBeUndefined();
+    expect(uploadedAssetSchema.parse({ ...valid, bytes: 1 }).bytes).toBe(1);
+    expect(uploadedAssetSchema.parse({ ...valid, bytes: MAX_UPLOAD_BYTES }).bytes).toBe(MAX_UPLOAD_BYTES);
+  });
+
+  it.each([0, -1, 1.5, MAX_UPLOAD_BYTES + 1])('rejects the byte size %j on the bytes field', (bytes) => {
+    expect(issueAt(uploadedAssetSchema, { ...valid, bytes }, 'bytes')).toBeDefined();
+  });
+
+  it.each(ALLOWED_IMAGE_FORMATS)('accepts the %s format', (format) => {
+    expect(uploadedAssetSchema.parse({ ...valid, format }).format).toBe(format);
+  });
+
+  it('rejects an unsupported format on the format field', () => {
+    expect(issueAt(uploadedAssetSchema, { ...valid, format: 'gif' }, 'format')).toBeDefined();
   });
 });
 
@@ -181,10 +241,24 @@ describe('productImageSchema', () => {
     expect(issuesOf(productImageSchema, input).length).toBeGreaterThan(0);
   });
 
+  it('bounds the position at the int4 ceiling', () => {
+    expect(productImageSchema.parse({ ...valid, position: 2147483647 }).position).toBe(2147483647);
+    expect(issueAt(productImageSchema, { ...valid, position: 2147483648 }, 'position')).toBeDefined();
+  });
+
   it('inherits strictness, rejecting an unknown key', () => {
     const issues = issuesOf(productImageSchema, { ...valid, width: 800, transform: 'c_fill' });
 
     expect(issues.some((issue) => issue.code === 'unrecognized_keys')).toBe(true);
+  });
+
+  it('inherits the optional byte size and format metadata, each still bounded', () => {
+    const parsed = productImageSchema.parse({ ...valid, bytes: MAX_UPLOAD_BYTES, format: 'webp' });
+
+    expect(parsed.bytes).toBe(MAX_UPLOAD_BYTES);
+    expect(parsed.format).toBe('webp');
+    expect(issueAt(productImageSchema, { ...valid, bytes: MAX_UPLOAD_BYTES + 1 }, 'bytes')).toBeDefined();
+    expect(issueAt(productImageSchema, { ...valid, format: 'gif' }, 'format')).toBeDefined();
   });
 });
 
@@ -218,6 +292,24 @@ describe('productVariantSchema', () => {
 
   it.each([-1, '-1', 1.5, '1.5', 'many'])('rejects the stock value %j', (stock) => {
     expect(issueAt(productVariantSchema, { ...valid, stock }, 'stock')).toBeDefined();
+  });
+
+  it('accepts a digit string with surrounding whitespace as a stock count', () => {
+    expect(productVariantSchema.parse({ ...valid, stock: ' 4 ' }).stock).toBe(4);
+  });
+
+  it.each(['', '   ', null, undefined, true, false])(
+    'rejects the blank or non-numeric stock value %j at the stock field',
+    (stock) => {
+      expect(issueAt(productVariantSchema, { ...valid, stock }, 'stock')).toBeDefined();
+    },
+  );
+
+  it('bounds the stock at the int4 ceiling', () => {
+    expect(productVariantSchema.parse({ ...valid, stock: 2147483647 }).stock).toBe(2147483647);
+    expect(productVariantSchema.parse({ ...valid, stock: '2147483647' }).stock).toBe(2147483647);
+    expect(issueAt(productVariantSchema, { ...valid, stock: 2147483648 }, 'stock')).toBeDefined();
+    expect(issueAt(productVariantSchema, { ...valid, stock: '2147483648' }, 'stock')).toBeDefined();
   });
 
   it.each([
