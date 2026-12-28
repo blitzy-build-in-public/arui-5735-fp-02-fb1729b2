@@ -12,8 +12,9 @@
 # The integration tests truncate every table between tests, so they run against
 # a separate database, `marketplace_test`, which is what TEST_DATABASE_URL in
 # .env.example names. The postgres service creates only `marketplace` (there is
-# no init script here), so create the test database once in the running server:
-#   createdb -h localhost -p 5433 -U marketplace marketplace_test
+# no init script here), so create the test database once in the running server,
+# against the host port POSTGRES_PORT publishes (5433 unless overridden):
+#   createdb -h localhost -p "${POSTGRES_PORT:-5433}" -U marketplace marketplace_test
 #
 # Pointing TEST_DATABASE_URL at `marketplace` instead, so one database serves
 # both the tests and the application, is only safe on a throwaway database,
