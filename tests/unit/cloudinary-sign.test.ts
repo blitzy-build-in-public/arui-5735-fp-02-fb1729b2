@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { v2 as cloudinary } from 'cloudinary';
+import Stripe from 'stripe';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
 import {
@@ -9,9 +10,32 @@ import {
   signImageUpload,
   type ImageSize,
 } from '@/lib/cloudinary';
-import { ALLOWED_IMAGE_FORMATS } from '@/lib/constants';
+import {
+  ALLOWED_IMAGE_FORMATS,
+  CARRIERS,
+  CART_COOKIE_NAME,
+  MAX_PRODUCT_IMAGES,
+  MAX_UPLOAD_BYTES,
+  MIN_CART_QUANTITY,
+  SEARCH_PAGE_SIZE,
+  SHIPPING_SPEED_LABELS,
+  SHIPPING_SPEED_OPTIONS,
+  SHIPPING_SPEEDS,
+  shippingSpeedRank,
+  type CarrierValue,
+  type ShippingSpeedValue,
+} from '@/lib/constants';
 import { env } from '@/lib/env';
-import { UploadValidationError } from '@/lib/errors';
+import {
+  DomainError,
+  OwnershipError,
+  PaymentError,
+  StockConflictError,
+  UploadValidationError,
+  type DomainErrorCode,
+} from '@/lib/errors';
+import { stripe, type StripeClient } from '@/lib/stripe';
+
 
 // A fixed instant so the timestamp, the public id prefix and the signature are
 // all reproducible: 2026-01-15T12:34:56.789Z.
@@ -269,5 +293,298 @@ describe('buildImageUrl', () => {
   ])('rejects a size that is %s', (_label, size) => {
     expect(() => buildImageUrl('products/mug', size as ImageSize)).toThrow(UploadValidationError);
     expect(() => buildImageUrl('products/mug', size as ImageSize)).toThrow('Invalid image size');
+  });
+});
+
+// src/lib/errors.ts
+/** The constructor shape every built-in subclass shares. */
+type DomainErrorConstructor =
+  | typeof StockConflictError
+  | typeof OwnershipError
+  | typeof PaymentError
+  | typeof UploadValidationError;
+
+/** The built-in subclasses with their documented code and default user-facing message. */
+const BUILT_IN_ERRORS: Array<[string, DomainErrorConstructor, DomainErrorCode, string]> = [
+  [
+    'StockConflictError',
+    StockConflictError,
+    'STOCK_CONFLICT',
+    'The requested quantity is no longer available.',
+  ],
+  [
+    'OwnershipError',
+    OwnershipError,
+    'OWNERSHIP_DENIED',
+    'You do not have access to this resource.',
+  ],
+  [
+    'PaymentError',
+    PaymentError,
+    'PAYMENT_FAILED',
+    'The payment could not be completed. Please try again.',
+  ],
+  [
+    'UploadValidationError',
+    UploadValidationError,
+    'UPLOAD_VALIDATION_FAILED',
+    'This file is not accepted. Please upload a valid image.',
+  ],
+];
+
+describe('DomainError', () => {
+  it('carries its code, its message and the name of the class that was built', () => {
+    const error = new DomainError('CUSTOM_CODE', 'Something the user can act on.');
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toBeInstanceOf(DomainError);
+    expect(error.name).toBe('DomainError');
+    expect(error.code).toBe('CUSTOM_CODE');
+    expect(error.message).toBe('Something the user can act on.');
+  });
+
+  it('serializes to the code and the message only', () => {
+    const error = new DomainError('CUSTOM_CODE', 'Something the user can act on.');
+
+    expect(error.toJSON()).toEqual({
+      code: 'CUSTOM_CODE',
+      message: 'Something the user can act on.',
+    });
+    expect(Object.keys(error.toJSON())).toEqual(['code', 'message']);
+    expect(JSON.parse(JSON.stringify(error))).toEqual({
+      code: 'CUSTOM_CODE',
+      message: 'Something the user can act on.',
+    });
+  });
+
+  it('adds no cause property when none is supplied', () => {
+    const error = new DomainError('CUSTOM_CODE', 'Something the user can act on.');
+
+    expect(Object.hasOwn(error, 'cause')).toBe(false);
+    expect('cause' in error).toBe(false);
+  });
+
+  it('keeps a cause off the enumerable surface so it never reaches a log line', () => {
+    const cause = new Error('provider payload with raw failure detail');
+    const error = new DomainError('CUSTOM_CODE', 'User-facing sentence.', { cause });
+
+    expect(error.cause).toBe(cause);
+    const descriptor = Object.getOwnPropertyDescriptor(error, 'cause');
+    expect(descriptor?.value).toBe(cause);
+    expect(descriptor?.enumerable).toBe(false);
+    expect(Object.keys(error)).not.toContain('cause');
+    expect(Object.keys({ ...error })).not.toContain('cause');
+    expect(JSON.parse(JSON.stringify(error))).toEqual({
+      code: 'CUSTOM_CODE',
+      message: 'User-facing sentence.',
+    });
+    expect(JSON.stringify(error)).not.toContain('raw failure detail');
+  });
+
+  it('names a caller-defined subclass after the class that was constructed', () => {
+    class RefundError extends DomainError {
+      constructor(message = 'The refund could not be completed.') {
+        super('REFUND_FAILED', message);
+      }
+    }
+
+    const error = new RefundError();
+
+    expect(error).toBeInstanceOf(DomainError);
+    expect(error).toBeInstanceOf(RefundError);
+    expect(error.name).toBe('RefundError');
+    expect(error.code).toBe('REFUND_FAILED');
+    expect(error.message).toBe('The refund could not be completed.');
+  });
+});
+
+describe('built-in domain errors', () => {
+  it.each(BUILT_IN_ERRORS)(
+    '%s is a DomainError carrying code %s and a user-facing default message',
+    (name, ErrorClass, expectedCode, expectedMessage) => {
+      const error = new ErrorClass();
+
+      expect(error).toBeInstanceOf(Error);
+      expect(error).toBeInstanceOf(DomainError);
+      expect(error).toBeInstanceOf(ErrorClass);
+      expect(error.name).toBe(name);
+      expect(error.code).toBe(expectedCode);
+      expect(error.message).toBe(expectedMessage);
+      expect(error.toJSON()).toEqual({ code: expectedCode, message: expectedMessage });
+    },
+  );
+
+  it.each(BUILT_IN_ERRORS)(
+    '%s keeps its code and class name when given a specific message',
+    (name, ErrorClass, expectedCode) => {
+      const error = new ErrorClass('Only 2 of this variant are left.');
+
+      expect(error.name).toBe(name);
+      expect(error.code).toBe(expectedCode);
+      expect(error.message).toBe('Only 2 of this variant are left.');
+    },
+  );
+
+  it('uses the four documented codes, one per built-in subclass', () => {
+    const documented: DomainErrorCode[] = [
+      'STOCK_CONFLICT',
+      'OWNERSHIP_DENIED',
+      'PAYMENT_FAILED',
+      'UPLOAD_VALIDATION_FAILED',
+    ];
+    const builtInCodes = BUILT_IN_ERRORS.map(([, ErrorClass]) => new ErrorClass().code);
+
+    expect(builtInCodes).toHaveLength(documented.length);
+    expect(new Set(builtInCodes)).toEqual(new Set(documented));
+  });
+
+  it('propagates a cause through a subclass without making it enumerable', () => {
+    const cause = new Error('card_declined');
+    const error = new PaymentError(undefined, { cause });
+
+    expect(error.message).toBe('The payment could not be completed. Please try again.');
+    expect(error.code).toBe('PAYMENT_FAILED');
+    expect(error.cause).toBe(cause);
+    expect(Object.hasOwn(error, 'cause')).toBe(true);
+    expect(Object.keys(error)).not.toContain('cause');
+    expect(JSON.stringify(error)).not.toContain('card_declined');
+  });
+});
+
+// src/lib/constants.ts
+describe('shipping speeds', () => {
+  it('declares the three speeds in rank order', () => {
+    expect(SHIPPING_SPEEDS).toEqual(['STANDARD', 'EXPRESS', 'PRIORITY']);
+    const ranks: readonly ShippingSpeedValue[] = SHIPPING_SPEEDS;
+    expect(ranks).toHaveLength(3);
+  });
+
+  it('ranks STANDARD before EXPRESS before PRIORITY', () => {
+    expect(shippingSpeedRank('STANDARD')).toBe(0);
+    expect(shippingSpeedRank('EXPRESS')).toBe(1);
+    expect(shippingSpeedRank('PRIORITY')).toBe(2);
+  });
+
+  it('returns the array index of each speed, so faster speeds rank higher', () => {
+    for (const [index, speed] of SHIPPING_SPEEDS.entries()) {
+      expect(shippingSpeedRank(speed)).toBe(index);
+    }
+    expect(shippingSpeedRank('PRIORITY')).toBeGreaterThan(shippingSpeedRank('EXPRESS'));
+    expect(shippingSpeedRank('EXPRESS')).toBeGreaterThan(shippingSpeedRank('STANDARD'));
+  });
+
+  it('labels every speed', () => {
+    expect(SHIPPING_SPEED_LABELS).toEqual({
+      STANDARD: 'Standard',
+      EXPRESS: 'Express',
+      PRIORITY: 'Priority',
+    });
+    for (const speed of SHIPPING_SPEEDS) {
+      expect(SHIPPING_SPEED_LABELS[speed].length).toBeGreaterThan(0);
+    }
+  });
+
+  it('builds the select options from the speeds in rank order', () => {
+    expect(SHIPPING_SPEED_OPTIONS).toEqual([
+      { value: 'STANDARD', label: 'Standard' },
+      { value: 'EXPRESS', label: 'Express' },
+      { value: 'PRIORITY', label: 'Priority' },
+    ]);
+    expect(SHIPPING_SPEED_OPTIONS.map((option) => option.value)).toEqual([...SHIPPING_SPEEDS]);
+    expect(SHIPPING_SPEED_OPTIONS.map((option) => option.label)).toEqual(
+      SHIPPING_SPEEDS.map((speed) => SHIPPING_SPEED_LABELS[speed]),
+    );
+  });
+});
+
+describe('catalogue and upload limits', () => {
+  it('pages search results at 24 per page', () => {
+    expect(SEARCH_PAGE_SIZE).toBe(24);
+  });
+
+  it('caps a product at 8 photos', () => {
+    expect(MAX_PRODUCT_IMAGES).toBe(8);
+  });
+
+  it('caps one uploaded image at 8 MB in bytes', () => {
+    expect(MAX_UPLOAD_BYTES).toBe(8 * 1024 * 1024);
+    expect(MAX_UPLOAD_BYTES).toBe(8388608);
+  });
+
+  it('accepts the four raster image formats and nothing else', () => {
+    expect(ALLOWED_IMAGE_FORMATS).toEqual(['jpg', 'jpeg', 'png', 'webp']);
+    expect(new Set(ALLOWED_IMAGE_FORMATS).size).toBe(ALLOWED_IMAGE_FORMATS.length);
+    for (const format of ALLOWED_IMAGE_FORMATS) {
+      expect(format).toBe(format.toLowerCase());
+    }
+  });
+});
+
+describe('cart rules', () => {
+  it('floors a cart line at one unit, leaving stock as the only cap', () => {
+    expect(MIN_CART_QUANTITY).toBe(1);
+  });
+
+  it('names the guest-cart cookie once for every reader and writer', () => {
+    expect(CART_COOKIE_NAME).toBe('hm_cart');
+  });
+});
+
+describe('carriers', () => {
+  it('lists the four carriers a seller may ship with', () => {
+    expect(CARRIERS).toEqual(['USPS', 'UPS', 'FedEx', 'DHL']);
+    expect(new Set(CARRIERS).size).toBe(CARRIERS.length);
+    const carriers: readonly CarrierValue[] = CARRIERS;
+    expect(carriers).toHaveLength(4);
+  });
+});
+
+// src/lib/stripe.ts
+/** The authenticator function the SDK stores on the client, which sets the Authorization header. */
+type StripeAuthenticator = (request: { headers: Record<string, string> }) => Promise<void>;
+
+/**
+ * The subset of the SDK client's internal surface these tests read: the
+ * configured API fields and the authenticator. Reading them lets the tests
+ * prove how the client was configured without issuing a request.
+ */
+interface StripeInternals {
+  _authenticator: StripeAuthenticator;
+  getApiField(key: string): unknown;
+}
+
+/** Reads the SDK's internal surface from the configured client. */
+function internalsOf(client: Stripe): StripeInternals {
+  return client as unknown as StripeInternals;
+}
+
+describe('stripe client', () => {
+  it('exposes a Stripe SDK client constructed at import with the SDK defaults', () => {
+    expect(stripe).toBeInstanceOf(Stripe);
+    expect(internalsOf(stripe).getApiField('host')).toBe('api.stripe.com');
+    expect(internalsOf(stripe).getApiField('protocol')).toBe('https');
+    // Constructed with the secret key alone, so the client pins the SDK's API version.
+    expect(internalsOf(stripe).getApiField('version')).toBe(Stripe.API_VERSION);
+  });
+
+  it('authenticates with the secret key from the validated environment', async () => {
+    const request = { headers: {} as Record<string, string> };
+
+    await internalsOf(stripe)._authenticator(request);
+
+    expect(request.headers.Authorization).toBe(`Bearer ${env.STRIPE_SECRET_KEY}`);
+  });
+
+  it('is a module singleton, so every caller shares one configured client', async () => {
+    const again = await import('@/lib/stripe');
+
+    expect(again.stripe).toBe(stripe);
+  });
+
+  it('exports the client type domain services accept as an injected parameter', () => {
+    // Compile-time check: the exported singleton satisfies the injectable type.
+    const client: StripeClient = stripe;
+
+    expect(client).toBe(stripe);
   });
 });
