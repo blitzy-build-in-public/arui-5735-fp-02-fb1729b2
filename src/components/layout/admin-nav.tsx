@@ -16,7 +16,7 @@ const ADMIN_NAV_ITEMS: { key: AdminNavKey; label: string; href: string }[] = [
 ];
 
 const LINK_BASE =
-  'rounded px-3 py-2 text-sm text-text-muted hover:bg-surface-muted hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface';
+  'rounded px-3 py-2 text-sm text-text-muted hover:bg-surface-muted hover:text-text active:bg-brand-100 active:text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface';
 
 const LINK_ACTIVE = 'bg-brand-50 font-medium text-brand-700';
 
@@ -28,21 +28,24 @@ const LINK_ACTIVE = 'bg-brand-50 font-medium text-brand-700';
  */
 export function AdminNav({ current, className }: AdminNavProps) {
   return (
-    <nav aria-label="Admin" className={cn('flex flex-wrap gap-1 border-b border-border', className)}>
-      {ADMIN_NAV_ITEMS.map((item) => {
-        const isCurrent = item.key === current;
+    <nav aria-label="Admin" className={cn('border-b border-border', className)}>
+      <ul className="flex flex-wrap gap-1">
+        {ADMIN_NAV_ITEMS.map((item) => {
+          const isCurrent = item.key === current;
 
-        return (
-          <Link
-            key={item.key}
-            href={item.href}
-            aria-current={isCurrent ? 'page' : undefined}
-            className={cn(LINK_BASE, isCurrent && LINK_ACTIVE)}
-          >
-            {item.label}
-          </Link>
-        );
-      })}
+          return (
+            <li key={item.key}>
+              <Link
+                href={item.href}
+                aria-current={isCurrent ? 'page' : undefined}
+                className={cn(LINK_BASE, isCurrent && LINK_ACTIVE)}
+              >
+                {item.label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
     </nav>
   );
 }

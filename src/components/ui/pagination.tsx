@@ -1,18 +1,8 @@
 import type { ReactElement } from 'react';
 import Link from 'next/link';
 
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
-
-/**
- * Classes of an end control that has a destination: the token set of `Button`'s `secondary`
- * variant at size `sm`, so page navigation matches every other secondary action in the product.
- */
-const linkClasses =
-  'inline-flex items-center justify-center gap-2 rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-sm font-medium text-text transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface';
-
-/** Classes of an end control with nowhere to go: muted, no hover state and not focusable. */
-const disabledClasses =
-  'inline-flex items-center justify-center rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium text-text-muted';
 
 /** Props of {@link Pagination}: the current page, the page count and the href builder. */
 export type PaginationProps = {
@@ -28,11 +18,14 @@ export type PaginationProps = {
  *
  * `buildHref(page)` builds every href, which keeps the URL scheme — filter and sort state included
  * — in the page that owns it rather than in this primitive. Nothing renders when `pageCount` is 1
- * or less, because a single page needs no navigation. An end control with no destination renders
- * an inert `<span aria-disabled="true">` rather than a link, so it is never focusable and never
- * points at page zero; the "Page N of M" readout states the position as text. Because `buildHref`
- * is a function prop, this component must only be rendered from a Server Component — importing it
- * into a client component would attempt to serialize the callback across the request boundary.
+ * or less, because a single page needs no navigation. Both ends are `Button`s at variant
+ * `secondary`, size `sm`: an end with a destination renders `Button` with `asChild` around the
+ * `next/link` anchor, and an end with no destination renders a disabled `Button`, so the token set
+ * and the hover, active, focus-visible and disabled states come from the primitive and an inert
+ * end is never focusable and never points at page zero. The "Page N of M" readout states the
+ * position as text. Because `buildHref` is a function prop, this component must only be rendered
+ * from a Server Component — importing it into a client component would attempt to serialize the
+ * callback across the request boundary.
  */
 export function Pagination({
   page,
@@ -47,28 +40,27 @@ export function Pagination({
   return (
     <nav aria-label="Pagination" className={cn('flex items-center justify-between gap-2', className)}>
       {page > 1 ? (
-        <Link
-          href={buildHref(page - 1)}
-          rel="prev"
-          aria-label="Previous page"
-          className={linkClasses}
-        >
-          Previous
-        </Link>
+        <Button asChild variant="secondary" size="sm">
+          <Link href={buildHref(page - 1)} rel="prev" aria-label="Previous page">
+            Previous
+          </Link>
+        </Button>
       ) : (
-        <span aria-disabled="true" className={disabledClasses}>
+        <Button variant="secondary" size="sm" disabled>
           Previous
-        </span>
+        </Button>
       )}
       <span className="text-sm text-text-muted">{`Page ${page} of ${pageCount}`}</span>
       {page < pageCount ? (
-        <Link href={buildHref(page + 1)} rel="next" aria-label="Next page" className={linkClasses}>
-          Next
-        </Link>
+        <Button asChild variant="secondary" size="sm">
+          <Link href={buildHref(page + 1)} rel="next" aria-label="Next page">
+            Next
+          </Link>
+        </Button>
       ) : (
-        <span aria-disabled="true" className={disabledClasses}>
+        <Button variant="secondary" size="sm" disabled>
           Next
-        </span>
+        </Button>
       )}
     </nav>
   );

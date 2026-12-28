@@ -9,11 +9,25 @@ export type CardProps = {
   className?: string;
 } & HTMLAttributes<HTMLElement>;
 
+/** Heading level a card title renders at, independent of the title's text size. */
+export type CardHeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
+
 export type CardHeaderProps = {
   title?: ReactNode;
+  headingLevel?: CardHeadingLevel;
   action?: ReactNode;
   children?: ReactNode;
   className?: string;
+};
+
+/** Static tag map: a lookup keeps the rendered tag a known element type under strict indexing. */
+const headingTags: Record<CardHeadingLevel, 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'> = {
+  1: 'h1',
+  2: 'h2',
+  3: 'h3',
+  4: 'h4',
+  5: 'h5',
+  6: 'h6',
 };
 
 export type CardBodyProps = {
@@ -56,8 +70,20 @@ export const Card = forwardRef<HTMLElement, CardProps>(function Card(
 
 Card.displayName = 'Card';
 
-/** Card header row: an optional `h2` title, extra content beneath it and a right-aligned action. */
-export function CardHeader({ title, action, children, className }: CardHeaderProps): ReactElement {
+/**
+ * Card header row: an optional title rendered at `headingLevel` (`h2` by default, so a card can
+ * sit at its place in the page's heading outline without its text size changing), extra content
+ * beneath it and a right-aligned action.
+ */
+export function CardHeader({
+  title,
+  headingLevel = 2,
+  action,
+  children,
+  className,
+}: CardHeaderProps): ReactElement {
+  const TitleHeading = headingTags[headingLevel];
+
   return (
     <div
       className={cn(
@@ -66,7 +92,9 @@ export function CardHeader({ title, action, children, className }: CardHeaderPro
       )}
     >
       <div className="min-w-0">
-        {title ? <h2 className="text-lg font-medium text-text">{title}</h2> : null}
+        {title ? (
+          <TitleHeading className="text-lg font-medium text-text">{title}</TitleHeading>
+        ) : null}
         {children}
       </div>
       {action ? <div className="shrink-0">{action}</div> : null}

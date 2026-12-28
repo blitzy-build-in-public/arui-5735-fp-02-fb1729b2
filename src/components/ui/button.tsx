@@ -23,12 +23,18 @@ export type ButtonProps = {
 const baseClasses =
   'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors disabled:pointer-events-none disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface';
 
-/** Tone per variant; every colour resolves to a token declared in `tailwind.config.ts`. */
+/**
+ * Tone per variant; every colour resolves to a token declared in `tailwind.config.ts`. Each variant
+ * carries its own hover and active shade, on top of the focus-visible ring and the disabled
+ * treatment in `baseClasses`, so all four variants cover the four interaction states. The danger
+ * ramp is declared 50-700, so its pressed state reuses the darkest declared shade.
+ */
 const variantClasses: Record<ButtonVariant, string> = {
-  primary: 'bg-brand-600 text-text-inverted hover:bg-brand-700',
-  secondary: 'bg-surface text-text border border-border-strong hover:bg-surface-muted',
-  ghost: 'bg-transparent text-text hover:bg-surface-muted',
-  danger: 'bg-danger-600 text-text-inverted hover:bg-danger-700',
+  primary: 'bg-brand-600 text-text-inverted hover:bg-brand-700 active:bg-brand-800',
+  secondary:
+    'bg-surface text-text border border-border-strong hover:bg-surface-muted active:bg-border',
+  ghost: 'bg-transparent text-text hover:bg-surface-muted active:bg-border',
+  danger: 'bg-danger-600 text-text-inverted hover:bg-danger-700 active:bg-danger-700',
 };
 
 /** Padding and text size per size, on the shared spacing and type scales. */

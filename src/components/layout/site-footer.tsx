@@ -28,7 +28,7 @@ export function SiteFooter({ className }: SiteFooterProps) {
               <li key={link.href}>
                 <Link
                   href={link.href}
-                  className="rounded text-text-muted hover:text-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-muted"
+                  className="rounded text-text-muted hover:text-text hover:underline active:text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-muted"
                 >
                   {link.label}
                 </Link>

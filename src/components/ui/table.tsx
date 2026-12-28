@@ -8,7 +8,10 @@ import type {
 
 import { cn } from '@/lib/cn';
 
-export type TableProps = { className?: string } & TableHTMLAttributes<HTMLTableElement>;
+export type TableProps = {
+  scrollLabel?: string;
+  className?: string;
+} & TableHTMLAttributes<HTMLTableElement>;
 export type THeadProps = { className?: string } & HTMLAttributes<HTMLTableSectionElement>;
 export type TBodyProps = { className?: string } & HTMLAttributes<HTMLTableSectionElement>;
 export type TrProps = { className?: string } & HTMLAttributes<HTMLTableRowElement>;
@@ -19,16 +22,22 @@ export type TdProps = { className?: string } & TdHTMLAttributes<HTMLTableCellEle
  * Renders a semantic `<table>` inside a fixed horizontal scroll container, merging a caller's
  * `className` onto the table element rather than the wrapper.
  *
+ * The wrapper is a focusable, labelled horizontal scroll region, so off-screen columns are
+ * reachable by keyboard; `scrollLabel` names it, defaulting to the table's own `aria-label` when
+ * present and otherwise to "Scrollable table".
+ *
  * These are thin wrappers over the native table elements — paging, sorting and filtering belong to
  * the server query and the page's `Pagination`, so no client-side grid logic, state or data
  * handling belongs here.
  */
 export const Table = forwardRef<HTMLTableElement, TableProps>(function Table(
-  { className, children, ...rest },
+  { className, children, scrollLabel, ...rest },
   ref,
 ) {
+  const regionLabel = scrollLabel ?? rest['aria-label'] ?? 'Scrollable table';
+
   return (
-    <div className="overflow-x-auto">
+    <div role="region" aria-label={regionLabel} tabIndex={0} className="overflow-x-auto">
       <table
         ref={ref}
         className={cn('w-full border-collapse text-left text-sm', className)}
