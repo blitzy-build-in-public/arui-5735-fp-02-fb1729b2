@@ -72,13 +72,24 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
 export type RegisterFieldErrors = Partial<Record<'email' | 'name' | 'password', string[]>>;
 
 /**
+ * Form-level sentence for a submission the strict schema refused because it carried a key the
+ * action does not consume. Written for the visitor and deliberately silent on the key's name and
+ * the posted value, so neither is echoed back through the form.
+ */
+const UNRECOGNIZED_FIELD_MESSAGE =
+  'This form was refused because it contained a field that registration does not accept. No account was created.';
+
+/**
  * Outcome of `registerAction`: either the field errors a form can display, or the sign-in
- * path to navigate to. The success value carries that literal path and nothing about the new
- * account — no id, no hash, no echo of the submitted credentials.
+ * path to navigate to. `message` accompanies a refusal that has no field to attach to — a posted
+ * key the strict schema does not consume is reported by zod at form level, leaving the field map
+ * empty — so the caller can tell that refusal apart from an unexpected failure; it is absent
+ * whenever the rejection is field-level. The success value carries that literal path and nothing
+ * about the new account — no id, no hash, no echo of the submitted credentials.
  */
 export type RegisterActionResult =
   | { ok: true; redirectTo: '/login' }
-  | { ok: false; fieldErrors: RegisterFieldErrors };
+  | { ok: false; fieldErrors: RegisterFieldErrors; message?: string };
 
 /**
  * Creates a buyer account from the registration form. Unauthenticated by design — an account
@@ -99,7 +110,21 @@ export async function registerAction(input: RegisterInput): Promise<RegisterActi
 
   const parsed = registerSchema.safeParse(input);
   if (!parsed.success) {
-    return { ok: false, fieldErrors: parsed.error.flatten().fieldErrors as RegisterFieldErrors };
+    const { fieldErrors, formErrors } = parsed.error.flatten();
+
+    // zod reports an unconsumed key at form level rather than against a field, so a strict
+    // refusal alone would return an empty field map; the sentence gives a form something to
+    // render and keeps that refusal distinct from a field-level rejection, while the offending
+    // key and any posted value stay out of the result.
+    if (formErrors.length > 0) {
+      return {
+        ok: false,
+        fieldErrors: fieldErrors as RegisterFieldErrors,
+        message: UNRECOGNIZED_FIELD_MESSAGE,
+      };
+    }
+
+    return { ok: false, fieldErrors: fieldErrors as RegisterFieldErrors };
   }
 
   const { email, name, password } = parsed.data;

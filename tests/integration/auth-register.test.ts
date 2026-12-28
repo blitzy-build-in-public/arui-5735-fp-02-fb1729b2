@@ -233,15 +233,48 @@ describe('registerAction', () => {
 
   it('rejects a payload carrying a field the action does not consume instead of stripping it', async () => {
     const submitted = submission();
+    const cardNumber = '4242424242424242';
 
     // The schema is strict, so a posted card detail — or a confirm-password control — is a
     // schema error rather than a silently dropped key: no card-shaped key is accepted at the
     // registration boundary, and no account is created.
+    const result = await post({ ...submitted, cardNumber });
+
+    if (result.ok || result.message === undefined) {
+      throw new Error('expected the strict schema to report a form-level message for the unconsumed key');
+    }
+    // zod reports the unrecognized key at form level rather than against a field, so the field
+    // map is empty and the action's own sentence is what a form renders for the refusal. The
+    // wording is spelled out so any drift fails here, and it names neither the key nor the value.
+    expect(result).toEqual({
+      ok: false,
+      fieldErrors: {},
+      message:
+        'This form was refused because it contained a field that registration does not accept. No account was created.',
+    });
+    expect(Object.keys(result).sort()).toEqual(['fieldErrors', 'message', 'ok']);
+    expect(result.message).not.toContain('cardNumber');
+    expect(result.message).not.toContain(cardNumber);
+    expect(await accountExists(submitted.email)).toBe(false);
+  });
+
+  it('reports both the field error and the form-level message when an unconsumed key coincides with an invalid field', async () => {
+    const submitted = submission({ email: 'not-an-address' });
+
+    // The strict refusal and the invalid address are reported by zod in one parse: the field
+    // map keeps the error for the input the visitor can fix, and the form-level sentence still
+    // says the submission was refused for carrying a field registration does not accept.
     const result = await post({ ...submitted, cardNumber: '4242424242424242' });
 
-    // zod reports the unrecognized key at form level, which this action does not return, so the
-    // field map comes back empty; the rejection is still what reaches the caller.
-    expect(result).toEqual({ ok: false, fieldErrors: {} });
+    if (result.ok) {
+      throw new Error('expected the strict schema to refuse an invalid email carrying an unconsumed key');
+    }
+    expect(Object.keys(result).sort()).toEqual(['fieldErrors', 'message', 'ok']);
+    expect(Object.keys(result.fieldErrors)).toEqual(['email']);
+    expect(result.fieldErrors.email?.length).toBeGreaterThan(0);
+    expect(result.message).toBe(
+      'This form was refused because it contained a field that registration does not accept. No account was created.',
+    );
     expect(await accountExists(submitted.email)).toBe(false);
   });
 
