@@ -10,6 +10,7 @@
  */
 
 import { Prisma, type Role } from '@prisma/client';
+import type { ZodError } from 'zod';
 
 import { DomainError } from '@/lib/errors';
 import { prisma } from '@/lib/prisma';
@@ -55,11 +56,58 @@ export type AdminUserListResult = {
 /**
  * The outcome every admin server action returns as a serialisable discriminated union: field
  * errors a form can display against a control, a `message` for a refusal that has no field to
- * attach to (a `DomainError`), or the value the action produced.
+ * attach to — a `DomainError`, or a schema refusal zod reported at the root — or the value the
+ * action produced.
  */
 export type AdminActionResult<T> =
   | { ok: true; data: T }
   | { ok: false; fieldErrors: Record<string, string[] | undefined>; message?: string };
+
+/** The refusal member of {@link AdminActionResult}: what a refused admin action returns. */
+type AdminActionRefusal = Extract<AdminActionResult<never>, { ok: false }>;
+
+/**
+ * Form-level sentence for a submission the strict schema refused because it carried a key these
+ * actions do not consume. Written for the administrator and deliberately silent on the key's name
+ * and the posted value, so neither is echoed back through the dialog.
+ */
+const UNRECOGNIZED_FIELD_MESSAGE =
+  'This change was refused because it contained a field that user management does not accept. No change was made.';
+
+/**
+ * Form-level sentence for a submission that was not an account-management object at all — zod
+ * reports a payload that is `null`, a string, an array or another non-object at the schema root,
+ * where no field can carry the refusal and no posted field exists to name. Silent on what was
+ * posted, as the sentence above is.
+ */
+const UNREADABLE_SUBMISSION_MESSAGE =
+  'This change was refused because its submission could not be read. No change was made.';
+
+/**
+ * Turns a failed parse of the strict input schema into the refusal the admin actions return.
+ *
+ * Field errors carry the messages the dialog renders against its controls. zod reports an issue
+ * with an empty path at form level instead: `unrecognized_keys` for a posted key the strict schema
+ * does not consume, and a root `invalid_type` for a payload that is not an object at all, where no
+ * field was posted. Neither has a field to attach to, so the refusal also carries the form-level
+ * sentence that matches it — the field map alone would be empty and give the dialog nothing to
+ * render — and neither sentence repeats the offending key or any posted value.
+ */
+function refusedInput(error: ZodError): AdminActionRefusal {
+  const { fieldErrors } = error.flatten();
+  const rootIssues = error.issues.filter((issue) => issue.path.length === 0);
+
+  if (rootIssues.length === 0) {
+    return { ok: false, fieldErrors };
+  }
+
+  const carriesUnconsumedKey = rootIssues.some((issue) => issue.code === 'unrecognized_keys');
+  return {
+    ok: false,
+    fieldErrors,
+    message: carriesUnconsumedKey ? UNRECOGNIZED_FIELD_MESSAGE : UNREADABLE_SUBMISSION_MESSAGE,
+  };
+}
 
 /** True when Prisma refused an update because the target row does not exist (code `P2025`). */
 function isRecordNotFound(error: unknown): boolean {
@@ -224,7 +272,10 @@ export async function setUserRole(
  * Input is parsed with the strict schema the form is built against, so a posted `suspended` value
  * that is not a real boolean is refused instead of coerced — `z.coerce.boolean()` would read the
  * string `'false'` as true and suspend the account. Any posted key the schema does not consume is
- * a refusal too, which keeps card-shaped keys out of every administrative boundary.
+ * a refusal too, which keeps card-shaped keys out of every administrative boundary. A refusal zod
+ * reports at the schema root — an unconsumed key, or a payload that is not an object at all —
+ * carries a form-level sentence on `message` beside the empty field map, so the dialog has
+ * something to render for a refusal that has no field to attach to.
  *
  * The `'use server'` directive is inline rather than file-level: a top-of-file directive would
  * publish `listUsers`, `setUserSuspended` and `setUserRole` as POST endpoints, and those are
@@ -239,7 +290,7 @@ export async function setUserSuspendedAction(
 
   const parsed = setUserSuspendedSchema.safeParse(input);
   if (!parsed.success) {
-    return { ok: false, fieldErrors: parsed.error.flatten().fieldErrors };
+    return refusedInput(parsed.error);
   }
 
   const admin = await requireAdmin();
@@ -269,7 +320,9 @@ export async function setUserSuspendedAction(
  * Assigns an account's role from the admin user list, under the same boundary discipline as
  * `setUserSuspendedAction`: the strict role schema decides the literal union first, the guard
  * resolves the caller next, and only then is the role written. A guard refusal is a redirect and
- * propagates untouched; a `DomainError` comes back as a message the form can render.
+ * propagates untouched; a `DomainError` comes back as a message the form can render, and so does
+ * a schema refusal at the root — an unconsumed key or a non-object payload — through the same
+ * form-level sentence `setUserSuspendedAction` returns.
  */
 export async function setUserRoleAction(
   input: unknown,
@@ -278,7 +331,7 @@ export async function setUserRoleAction(
 
   const parsed = setUserRoleSchema.safeParse(input);
   if (!parsed.success) {
-    return { ok: false, fieldErrors: parsed.error.flatten().fieldErrors };
+    return refusedInput(parsed.error);
   }
 
   const admin = await requireAdmin();

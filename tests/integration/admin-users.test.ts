@@ -385,22 +385,36 @@ describe('setUserRole', () => {
 });
 
 describe('setUserSuspendedAction', () => {
+  // The fourth element is the form-level sentence a refusal must carry: zod reports an unconsumed
+  // posted key and a non-object payload at the schema root rather than against a field, so the
+  // field map is empty and `message` is the only thing a dialog could render for the refusal.
   const invalidPayloads: ReadonlyArray<
-    readonly [string, (userId: string) => unknown, readonly string[]]
+    readonly [string, (userId: string) => unknown, readonly string[], string | undefined]
   > = [
     [
       'a stringified boolean',
       (userId) => ({ userId, suspended: 'false' }),
       ['suspended'],
+      undefined,
     ],
-    ['an unknown posted key', (userId) => ({ userId, suspended: true, reason: 'spam' }), []],
-    ['a missing account id', () => ({ suspended: true }), ['userId']],
-    ['a non-object payload', () => null, []],
+    [
+      'an unknown posted key',
+      (userId) => ({ userId, suspended: true, reason: 'spam' }),
+      [],
+      'This change was refused because it contained a field that user management does not accept. No change was made.',
+    ],
+    ['a missing account id', () => ({ suspended: true }), ['userId'], undefined],
+    [
+      'a non-object payload',
+      () => null,
+      [],
+      'This change was refused because its submission could not be read. No change was made.',
+    ],
   ];
 
   it.each(invalidPayloads)(
     'refuses %s before the guard or any write',
-    async (_label, buildInput, expectedFieldKeys) => {
+    async (_label, buildInput, expectedFieldKeys, expectedMessage) => {
       const target = await createUser({ role: 'SELLER' });
       await signedInAdmin();
 
@@ -411,7 +425,11 @@ describe('setUserSuspendedAction', () => {
         throw new Error('expected a field-error refusal');
       }
       expect(Object.keys(result.fieldErrors).sort()).toEqual([...expectedFieldKeys].sort());
-      expect(result.message).toBeUndefined();
+      expect(result.message).toBe(expectedMessage);
+      // A field-level refusal carries no form-level sentence, so the key is absent entirely.
+      expect(Object.keys(result).sort()).toEqual(
+        expectedMessage === undefined ? ['fieldErrors', 'ok'] : ['fieldErrors', 'message', 'ok'],
+      );
       // Validation precedes the guard, so the session is never consulted and nothing is written.
       expect(getServerSession).not.toHaveBeenCalled();
       const persisted = await testDb.user.findUniqueOrThrow({ where: { id: target.id } });
@@ -419,6 +437,49 @@ describe('setUserSuspendedAction', () => {
       expect(console.info).not.toHaveBeenCalled();
     },
   );
+
+  it('reports a form-level sentence for an unconsumed key without echoing the key or the posted value', async () => {
+    const target = await createUser({ role: 'SELLER' });
+    await signedInAdmin();
+
+    const result = await setUserSuspendedAction({
+      userId: target.id,
+      suspended: true,
+      reason: 'posted-marker-value',
+    });
+
+    if (result.ok || result.message === undefined) {
+      throw new Error('expected the strict schema to report a form-level message for the unconsumed key');
+    }
+    // The wording is spelled out so any drift fails here, and it names neither the key nor the value.
+    expect(result).toEqual({
+      ok: false,
+      fieldErrors: {},
+      message:
+        'This change was refused because it contained a field that user management does not accept. No change was made.',
+    });
+    expect(result.message).not.toContain('reason');
+    expect(result.message).not.toContain('posted-marker-value');
+    expect(getServerSession).not.toHaveBeenCalled();
+  });
+
+  it('reports the field error and the form-level sentence when an unconsumed key coincides with an invalid field', async () => {
+    await signedInAdmin();
+
+    // The account id is missing and the payload carries a key the schema does not consume: the
+    // field map keeps the error the administrator can fix, and the sentence still reports the
+    // strict refusal that has no field of its own.
+    const result = await setUserSuspendedAction({ suspended: true, reason: 'spam' });
+
+    if (result.ok || result.message === undefined) {
+      throw new Error('expected a field error and a form-level message for the strict refusal');
+    }
+    expect(Object.keys(result.fieldErrors)).toEqual(['userId']);
+    expect(result.message).toBe(
+      'This change was refused because it contained a field that user management does not accept. No change was made.',
+    );
+    expect(getServerSession).not.toHaveBeenCalled();
+  });
 
   const anonymousSessions: ReadonlyArray<readonly [string, unknown]> = [
     ['an absent session', null],
@@ -542,19 +603,31 @@ describe('setUserSuspendedAction', () => {
 });
 
 describe('setUserRoleAction', () => {
+  // As for the suspension action, the fourth element is the form-level sentence a root-level
+  // schema refusal must carry beside its empty field map.
   const invalidPayloads: ReadonlyArray<
-    readonly [string, (userId: string) => unknown, readonly string[]]
+    readonly [string, (userId: string) => unknown, readonly string[], string | undefined]
   > = [
-    ['an unknown role', (userId) => ({ userId, role: 'SUPERUSER' }), ['role']],
-    ['a lower-case role', (userId) => ({ userId, role: 'admin' }), ['role']],
-    ['an unknown posted key', (userId) => ({ userId, role: 'ADMIN', suspended: true }), []],
-    ['a missing account id', () => ({ role: 'SELLER' }), ['userId']],
-    ['a non-object payload', () => 'ADMIN', []],
+    ['an unknown role', (userId) => ({ userId, role: 'SUPERUSER' }), ['role'], undefined],
+    ['a lower-case role', (userId) => ({ userId, role: 'admin' }), ['role'], undefined],
+    [
+      'an unknown posted key',
+      (userId) => ({ userId, role: 'ADMIN', suspended: true }),
+      [],
+      'This change was refused because it contained a field that user management does not accept. No change was made.',
+    ],
+    ['a missing account id', () => ({ role: 'SELLER' }), ['userId'], undefined],
+    [
+      'a non-object payload',
+      () => 'ADMIN',
+      [],
+      'This change was refused because its submission could not be read. No change was made.',
+    ],
   ];
 
   it.each(invalidPayloads)(
     'refuses %s before the guard or any write',
-    async (_label, buildInput, expectedFieldKeys) => {
+    async (_label, buildInput, expectedFieldKeys, expectedMessage) => {
       const target = await createUser({ role: 'BUYER' });
       await signedInAdmin();
 
@@ -565,13 +638,56 @@ describe('setUserRoleAction', () => {
         throw new Error('expected a field-error refusal');
       }
       expect(Object.keys(result.fieldErrors).sort()).toEqual([...expectedFieldKeys].sort());
-      expect(result.message).toBeUndefined();
+      expect(result.message).toBe(expectedMessage);
+      expect(Object.keys(result).sort()).toEqual(
+        expectedMessage === undefined ? ['fieldErrors', 'ok'] : ['fieldErrors', 'message', 'ok'],
+      );
       expect(getServerSession).not.toHaveBeenCalled();
       const persisted = await testDb.user.findUniqueOrThrow({ where: { id: target.id } });
       expect(persisted.role).toBe('BUYER');
       expect(console.info).not.toHaveBeenCalled();
     },
   );
+
+  it('reports a form-level sentence for an unconsumed key without echoing the key or the posted value', async () => {
+    const target = await createUser({ role: 'BUYER' });
+    await signedInAdmin();
+
+    const result = await setUserRoleAction({
+      userId: target.id,
+      role: 'ADMIN',
+      suspended: 'posted-marker-value',
+    });
+
+    if (result.ok || result.message === undefined) {
+      throw new Error('expected the strict schema to report a form-level message for the unconsumed key');
+    }
+    expect(result).toEqual({
+      ok: false,
+      fieldErrors: {},
+      message:
+        'This change was refused because it contained a field that user management does not accept. No change was made.',
+    });
+    expect(result.message).not.toContain('suspended');
+    expect(result.message).not.toContain('posted-marker-value');
+    expect(getServerSession).not.toHaveBeenCalled();
+  });
+
+  it('reports the field error and the form-level sentence when an unconsumed key coincides with an invalid field', async () => {
+    await signedInAdmin();
+
+    // No account id, and the payload carries a suspension flag the role schema does not consume.
+    const result = await setUserRoleAction({ role: 'ADMIN', suspended: true });
+
+    if (result.ok || result.message === undefined) {
+      throw new Error('expected a field error and a form-level message for the strict refusal');
+    }
+    expect(Object.keys(result.fieldErrors)).toEqual(['userId']);
+    expect(result.message).toBe(
+      'This change was refused because it contained a field that user management does not accept. No change was made.',
+    );
+    expect(getServerSession).not.toHaveBeenCalled();
+  });
 
   const anonymousSessions: ReadonlyArray<readonly [string, unknown]> = [
     ['an absent session', null],
