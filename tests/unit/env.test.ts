@@ -46,9 +46,18 @@ async function errorFrom(promise: Promise<unknown>): Promise<Error | undefined> 
 
 const REQUIRED_VARIABLES = [
   'DATABASE_URL',
-  'TEST_DATABASE_URL',
   'NEXTAUTH_SECRET',
   'NEXTAUTH_URL',
+  'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY',
+  'STRIPE_SECRET_KEY',
+  'STRIPE_WEBHOOK_SECRET',
+  'CLOUDINARY_CLOUD_NAME',
+  'CLOUDINARY_API_KEY',
+  'CLOUDINARY_API_SECRET',
+];
+
+const SECRET_VARIABLES = [
+  'NEXTAUTH_SECRET',
   'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY',
   'STRIPE_SECRET_KEY',
   'STRIPE_WEBHOOK_SECRET',
@@ -124,6 +133,18 @@ describe('env parsing', () => {
     expect(env.ADMIN_EMAIL).toBeUndefined();
     expect(env.ADMIN_PASSWORD).toBeUndefined();
   });
+
+  it('reads an absent TEST_DATABASE_URL as unset', async () => {
+    const { env } = await importEnv({ TEST_DATABASE_URL: undefined });
+
+    expect(env.TEST_DATABASE_URL).toBeUndefined();
+  });
+
+  it.each(['', '   '])('reads a blank TEST_DATABASE_URL (%j) as unset', async (value) => {
+    const { env } = await importEnv({ TEST_DATABASE_URL: value });
+
+    expect(env.TEST_DATABASE_URL).toBeUndefined();
+  });
 });
 
 describe('DATABASE_URL validation', () => {
@@ -146,6 +167,7 @@ describe('DATABASE_URL validation', () => {
     ['not a URL at all', 'this-is-not-a-url'],
     ['another database protocol', 'mysql://localhost/shop'],
     ['a postgres URL with no database in the path', 'postgresql://localhost:5432'],
+    ['a postgres URL whose path is only a slash', 'postgresql://user:pw@localhost:5433/'],
     ['an http URL', 'https://localhost:5432/shop'],
   ])('rejects DATABASE_URL when it is %s', async (_label, url) => {
     const error = await errorFrom(importEnv({ DATABASE_URL: url }));
@@ -163,6 +185,16 @@ describe('DATABASE_URL validation', () => {
       'TEST_DATABASE_URL: must be a postgres:// or postgresql:// URL naming a database',
     );
   });
+
+  it('rejects a TEST_DATABASE_URL whose path is only a slash', async () => {
+    const error = await errorFrom(
+      importEnv({ TEST_DATABASE_URL: 'postgresql://user:pw@localhost:5433/' }),
+    );
+
+    expect(error?.message).toContain(
+      'TEST_DATABASE_URL: must be a postgres:// or postgresql:// URL naming a database',
+    );
+  });
 });
 
 describe('invalid environment configuration', () => {
@@ -174,16 +206,14 @@ describe('invalid environment configuration', () => {
     expect(error?.message).toContain(`${name}:`);
   });
 
-  it.each([
-    'NEXTAUTH_SECRET',
-    'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY',
-    'STRIPE_SECRET_KEY',
-    'STRIPE_WEBHOOK_SECRET',
-    'CLOUDINARY_CLOUD_NAME',
-    'CLOUDINARY_API_KEY',
-    'CLOUDINARY_API_SECRET',
-  ])('rejects an empty %s', async (name) => {
+  it.each(SECRET_VARIABLES)('rejects an empty %s', async (name) => {
     const error = await errorFrom(importEnv({ [name]: '' }));
+
+    expect(error?.message).toContain(`${name}: must not be empty`);
+  });
+
+  it.each(SECRET_VARIABLES)('rejects a whitespace-only %s', async (name) => {
+    const error = await errorFrom(importEnv({ [name]: '   ' }));
 
     expect(error?.message).toContain(`${name}: must not be empty`);
   });
@@ -192,6 +222,28 @@ describe('invalid environment configuration', () => {
     const error = await errorFrom(importEnv({ NEXTAUTH_URL: 'not-a-url' }));
 
     expect(error?.message).toContain('NEXTAUTH_URL:');
+  });
+
+  it.each([
+    ['a scheme-less host and port', 'localhost:3000'],
+    ['a non-http scheme', 'ftp://example.com'],
+    ['a javascript: URL', 'javascript:alert(1)'],
+  ])('rejects NEXTAUTH_URL when it is %s', async (_label, url) => {
+    const error = await errorFrom(importEnv({ NEXTAUTH_URL: url }));
+
+    expect(error?.message).toContain('NEXTAUTH_URL:');
+    expect(error?.message).toContain('must be an http:// or https:// URL with a host');
+    // The failing value is never echoed into the message, which reaches logs.
+    expect(error?.message).not.toContain(url);
+  });
+
+  it.each([
+    ['a local http URL', 'http://localhost:3000'],
+    ['a production https URL', 'https://marketplace.example.com'],
+  ])('accepts %s as NEXTAUTH_URL', async (_label, url) => {
+    const { env } = await importEnv({ NEXTAUTH_URL: url });
+
+    expect(env.NEXTAUTH_URL).toBe(url);
   });
 
   it('rejects a malformed ADMIN_EMAIL', async () => {

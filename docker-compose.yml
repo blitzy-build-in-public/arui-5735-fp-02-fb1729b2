@@ -1,30 +1,37 @@
 # PostgreSQL 16 for local development and integration tests.
 #
 # Host port 5433 is deliberately non-default so this stack never collides with a
-# PostgreSQL already listening on 5432. DATABASE_URL and TEST_DATABASE_URL in
-# .env.example, and the README, must quote the same host port:
+# PostgreSQL already listening on 5432. Set POSTGRES_PORT to override the host
+# port; DATABASE_URL and TEST_DATABASE_URL in .env.example, and the README, must
+# quote whichever host port is used:
 #   postgresql://marketplace:marketplace@localhost:5433/marketplace?schema=public&connection_limit=1
 #
 # The credentials below are local-only development values, not secrets, and must
 # never be reused for a real deployment.
 #
-# The integration tests truncate between tests, so one database serves both them
-# and the application. To isolate test data, create a second database in the
-# running server instead of adding an init script here:
+# The integration tests truncate every table between tests, so they run against
+# a separate database, `marketplace_test`, which is what TEST_DATABASE_URL in
+# .env.example names. The postgres service creates only `marketplace` (there is
+# no init script here), so create the test database once in the running server:
 #   createdb -h localhost -p 5433 -U marketplace marketplace_test
+#
+# Pointing TEST_DATABASE_URL at `marketplace` instead, so one database serves
+# both the tests and the application, is only safe on a throwaway database,
+# since the tests would then truncate the application's data.
 
 services:
   postgres:
     image: postgres:16
-    container_name: marketplace-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: marketplace
       POSTGRES_PASSWORD: marketplace
       POSTGRES_DB: marketplace
     ports:
-      # non-default host port; DATABASE_URL and TEST_DATABASE_URL must use 5433
-      - "5433:5432"
+      # Host port defaults to 5433, matching DATABASE_URL and TEST_DATABASE_URL;
+      # override it with POSTGRES_PORT. Bound to loopback only: the credentials
+      # above are local-only.
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:

@@ -15,7 +15,7 @@ const postgresUrlSchema = z
         const url = new URL(value);
         return (
           (url.protocol === 'postgres:' || url.protocol === 'postgresql:') &&
-          url.pathname.length > 0
+          url.pathname.replace(/^\/+/, '').length > 0
         );
       } catch {
         return false;
@@ -23,6 +23,37 @@ const postgresUrlSchema = z
     },
     { message: 'must be a postgres:// or postgresql:// URL naming a database' },
   );
+
+/**
+ * Accepts the base URL next-auth builds its sign-in and sign-out callback URLs
+ * from: a parseable `http:` or `https:` URL with a host. A scheme-less value
+ * such as `localhost:3000` parses with `localhost:` as its protocol, so the
+ * protocol check rejects it. The failure message states the expected shape
+ * without echoing the value.
+ */
+const nextAuthUrlSchema = z.string().refine(
+  (value) => {
+    try {
+      const url = new URL(value);
+      return (
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.hostname.length > 0
+      );
+    } catch {
+      return false;
+    }
+  },
+  { message: 'must be an http:// or https:// URL with a host' },
+);
+
+/**
+ * A required value: any string containing at least one non-whitespace
+ * character, kept verbatim because a real credential may contain spaces. The
+ * failure message never echoes the value.
+ */
+const requiredValueSchema = z
+  .string()
+  .refine((value) => value.trim().length > 0, 'must not be empty');
 
 /**
  * Maps a blank string to `undefined` so a `.env` line such as `ADMIN_EMAIL=`
@@ -54,15 +85,17 @@ const envSchema = z.object({
     })
     .default('development'),
   DATABASE_URL: postgresUrlSchema,
-  TEST_DATABASE_URL: postgresUrlSchema,
-  NEXTAUTH_SECRET: z.string().min(1, 'must not be empty'),
-  NEXTAUTH_URL: z.string().url(),
-  NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: z.string().min(1, 'must not be empty'),
-  STRIPE_SECRET_KEY: z.string().min(1, 'must not be empty'),
-  STRIPE_WEBHOOK_SECRET: z.string().min(1, 'must not be empty'),
-  CLOUDINARY_CLOUD_NAME: z.string().min(1, 'must not be empty'),
-  CLOUDINARY_API_KEY: z.string().min(1, 'must not be empty'),
-  CLOUDINARY_API_SECRET: z.string().min(1, 'must not be empty'),
+  // Integration-test database only: application code never reads it, and
+  // tests/support/test-env.ts supplies it when the test suites run.
+  TEST_DATABASE_URL: z.preprocess(blankToUndefined, postgresUrlSchema.optional()),
+  NEXTAUTH_SECRET: requiredValueSchema,
+  NEXTAUTH_URL: nextAuthUrlSchema,
+  NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: requiredValueSchema,
+  STRIPE_SECRET_KEY: requiredValueSchema,
+  STRIPE_WEBHOOK_SECRET: requiredValueSchema,
+  CLOUDINARY_CLOUD_NAME: requiredValueSchema,
+  CLOUDINARY_API_KEY: requiredValueSchema,
+  CLOUDINARY_API_SECRET: requiredValueSchema,
   ADMIN_EMAIL: optionalAdminEmailSchema,
   ADMIN_PASSWORD: optionalAdminPasswordSchema,
 });
