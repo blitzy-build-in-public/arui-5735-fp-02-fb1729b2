@@ -12,7 +12,9 @@
 // order status that cannot take the refund, and a persisted `Refund` row that already covers the
 // shop order or overshoots the order total, are each refused as a `PaymentError` before any
 // `refunds.create` call, so an already-refunded shop order cannot be refunded again under a
-// second dispute id.
+// second dispute id. A `refunds.create` call Stripe refuses is a `PaymentError` as well — the
+// provider's own failure is its non-enumerable `cause`, so the caller's `DomainError` handling
+// catches it and the raw Stripe payload never becomes the thrown value or enters the log.
 //
 // Stripe itself is never reached: each case injects the hand-written `FakeStripeClient` as the
 // `StripeClient` port these functions accept, so the exact request, its idempotency key, the
@@ -30,7 +32,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { Order, Prisma } from '@prisma/client';
 
-import { PaymentError } from '@/lib/errors';
+import { DomainError, PaymentError } from '@/lib/errors';
 import { refundOrderForStockConflict, refundShopOrder } from '@/server/payments/refunds';
 
 import { testDb } from '../support/db';
@@ -221,7 +223,7 @@ describe('refundShopOrder', () => {
     expect(client.calls).toEqual([]);
   });
 
-  it('rethrows Stripe’s refusal unchanged, logs identifiers and code, and leaves the dispute open', async () => {
+  it('raises PaymentError for Stripe’s refusal, logs identifiers and code, and leaves the dispute open', async () => {
     const client = new FakeStripeClient();
     const order = await createOrderWithIntent(client, 6900, {
       subtotalCents: 6000,
@@ -246,9 +248,23 @@ describe('refundShopOrder', () => {
       refundShopOrder(shopOrder.id, { disputeId: dispute.id, stripeClient: client }),
     );
 
-    // The caller's transaction must never begin on a refused refund, so the error surfaces as
-    // the very value Stripe's call threw.
-    expect(thrown).toBe(failure);
+    // The caller's transaction must never begin on a refused refund, and the caller branches on
+    // the domain-error contract: the refusal surfaces as a PaymentError a `DomainError` handler
+    // catches, carrying Stripe's own failure as its non-enumerable cause.
+    expect(thrown).toBeInstanceOf(PaymentError);
+    expect(thrown).toBeInstanceOf(DomainError);
+    const error = thrown as PaymentError;
+    expect(error.code).toBe('PAYMENT_FAILED');
+    expect(error.message).toBe('The refund could not be completed. Please try again.');
+    expect(error.cause).toBe(failure);
+    // The provider payload stays hidden: the cause is non-enumerable and the serialized error
+    // carries the stable code and the user-facing message only.
+    expect(Object.getOwnPropertyDescriptor(error, 'cause')?.enumerable).toBe(false);
+    expect(Object.keys(error)).not.toContain('cause');
+    expect(JSON.parse(JSON.stringify(error))).toEqual({
+      code: 'PAYMENT_FAILED',
+      message: 'The refund could not be completed. Please try again.',
+    });
     expect(consoleError).toHaveBeenCalledTimes(1);
     // Whole-object equality proves the log carries the identifiers, the amount and Stripe's own
     // type and code, and nothing else: no payment payload and no card-shaped value.
@@ -536,7 +552,7 @@ describe('refundOrderForStockConflict', () => {
     expect(client.calls).toEqual([]);
   });
 
-  it('rethrows Stripe’s refusal unchanged and logs the order without a shop-order id', async () => {
+  it('raises PaymentError for Stripe’s refusal and logs the order without a shop-order id', async () => {
     const client = new FakeStripeClient();
     const order = await createOrderWithIntent(client, 3000);
     const failure = new FakeStripeError('Stripe is unavailable.', { type: 'api_error' });
@@ -544,7 +560,10 @@ describe('refundOrderForStockConflict', () => {
 
     const thrown = await rejectionOf(refundOrderForStockConflict(order.id, client));
 
-    expect(thrown).toBe(failure);
+    expect(thrown).toBeInstanceOf(PaymentError);
+    expect(thrown).toBeInstanceOf(DomainError);
+    expect((thrown as PaymentError).code).toBe('PAYMENT_FAILED');
+    expect((thrown as PaymentError).cause).toBe(failure);
     expect(consoleError).toHaveBeenCalledTimes(1);
     // An order-level refund names no shop order, and a Stripe error without a code adds none.
     expect(consoleError.mock.calls[0]).toEqual([
@@ -562,7 +581,8 @@ describe('refundOrderForStockConflict', () => {
 
     const thrown = await rejectionOf(refundOrderForStockConflict(order.id, client));
 
-    expect(thrown).toBe(rejection);
+    expect(thrown).toBeInstanceOf(PaymentError);
+    expect((thrown as PaymentError).cause).toBe(rejection);
     expect(consoleError).toHaveBeenCalledTimes(1);
     expect(consoleError.mock.calls[0]).toEqual([
       'stripe refund failed',

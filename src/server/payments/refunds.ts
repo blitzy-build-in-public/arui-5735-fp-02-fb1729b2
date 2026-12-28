@@ -20,6 +20,11 @@
  * `refund_order_<orderId>` — so a retry of the same resolution still replays the
  * first refund. Authorization is not decided here: the administrator guard belongs
  * to the action that resolves the dispute.
+ *
+ * A refund Stripe refuses is a `PaymentError` carrying the provider's own failure as
+ * its non-enumerable `cause`: the fields a caller acts on are the user-facing message
+ * and the stable code, so a caller's `DomainError` handling renders the message and
+ * the raw Stripe payload never reaches the route boundary.
  */
 
 import type { OrderStatus, ShopOrderStatus } from '@prisma/client';
@@ -56,7 +61,9 @@ function stripeErrorDetails(error: unknown): Record<string, string> {
  * sent. The idempotency key is what makes a double-fired resolution safe — Stripe
  * answers a repeated key with the first result, so a click and its retry produce one
  * refund. A failure is logged with identifiers, the amount and Stripe's own type and
- * code, then rethrown unchanged so the caller's transaction never begins.
+ * code, then raised as a `PaymentError` — with the SDK failure as its non-enumerable
+ * `cause` — so the caller's transaction never begins and the provider's request and
+ * response never leave this module as the thrown value.
  */
 async function requestRefund(stripeClient: StripeClient, request: RefundRequest): Promise<string> {
   try {
@@ -72,7 +79,7 @@ async function requestRefund(stripeClient: StripeClient, request: RefundRequest)
       amountCents: request.amountCents,
       ...stripeErrorDetails(error),
     });
-    throw error;
+    throw new PaymentError('The refund could not be completed. Please try again.', { cause: error });
   }
 }
 
@@ -173,8 +180,9 @@ async function findOrderRefunds(
  * @param options.stripeClient the Stripe port; production omits it to use the
  *   configured client and tests inject their double.
  * @throws {PaymentError} when the shop order does not exist, carries no payment
- *   reference to refund, is no longer refundable in its own or its order's status, or
- *   has already been refunded by a recorded `Refund` row.
+ *   reference to refund, is no longer refundable in its own or its order's status, has
+ *   already been refunded by a recorded `Refund` row, or when Stripe refuses the
+ *   refund — the refusal is the error's `cause`.
  */
 export async function refundShopOrder(
   shopOrderId: string,
@@ -259,8 +267,8 @@ export async function refundShopOrder(
  * @param stripeClient the Stripe port; production uses the configured client and
  *   tests inject their double.
  * @throws {PaymentError} when the order does not exist, carries no payment reference
- *   to refund, is in a status the stock-conflict path cannot refund, or already has a
- *   recorded refund.
+ *   to refund, is in a status the stock-conflict path cannot refund, already has a
+ *   recorded refund, or Stripe refuses the refund — the refusal is the error's `cause`.
  */
 export async function refundOrderForStockConflict(
   orderId: string,
