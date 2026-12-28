@@ -2,9 +2,10 @@
  * Intl-based display helpers for timestamps and commission rates.
  *
  * This is a leaf module: it imports nothing so that both Server Components and
- * Client Components (the seller revenue chart) can call it, and it performs no
- * arithmetic. Cent amounts are formatted by `src/lib/money.ts` and every fee
- * calculation belongs to `src/server/pricing`.
+ * Client Components (the seller revenue chart) can call it. It performs no
+ * money arithmetic; the only arithmetic is the display-only basis-point
+ * division in `formatBpsAsPercent`. Cent amounts are formatted by
+ * `src/lib/money.ts` and every fee calculation belongs to `src/server/pricing`.
  */
 
 /**
