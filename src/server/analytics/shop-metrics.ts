@@ -78,11 +78,13 @@ function normaliseDays(days: number): number {
 
 /**
  * Reads one shop's totals from its own persisted rows: revenue and units sold inside the
- * window, plus the point-in-time count of open orders and of pending transfers.
+ * window, plus the point-in-time counts of open orders and of pending transfers. The
+ * open-orders figure covers paid shop orders only — an order whose payment instant is unset
+ * was never paid and is not the seller's work.
  *
- * The payment instant lives on the parent order, so each window filter reaches it through the
+ * The payment instant lives on the parent order, so each filter reaches it through the
  * `ShopOrder -> Order` relation: `Order.placedAt` is null until payment succeeds, which makes
- * matching it the same thing as restricting the totals to paid orders and leaves an abandoned
+ * matching it the same thing as restricting the figures to paid orders and leaves an abandoned
  * checkout contributing nothing. Each shop order also carries its own copy of that instant,
  * written from the parent at payment time, and is read here when the parent's is absent.
  */
@@ -97,6 +99,14 @@ export async function getShopMetrics(
       { placedAt: { gte: range.from, lt: range.to } },
       { placedAt: null, order: { placedAt: { gte: range.from, lt: range.to } } },
     ],
+  };
+
+  // The same paid predicate with no time window, because how many orders are open is a
+  // point-in-time figure. The status alone is not enough: checkout writes the shop order
+  // `PENDING` while its parent order still awaits payment, so an abandoned checkout would be
+  // counted as work the seller owes forever.
+  const everPaid: Prisma.ShopOrderWhereInput = {
+    OR: [{ placedAt: { not: null } }, { placedAt: null, order: { placedAt: { not: null } } }],
   };
 
   // One batch, one round trip: the four reads answer one dashboard and need no shared snapshot.
@@ -120,7 +130,7 @@ export async function getShopMetrics(
       },
     }),
     prisma.shopOrder.count({
-      where: { shopId, status: { in: OPEN_SHOP_ORDER_STATUSES } },
+      where: { shopId, status: { in: OPEN_SHOP_ORDER_STATUSES }, ...everPaid },
     }),
     prisma.sellerTransfer.aggregate({
       _sum: { amountCents: true },

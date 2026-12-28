@@ -3,6 +3,12 @@
 // on a machine with no `.env`. Each variable is filled only when it is unset
 // (`undefined`), so a developer's own `.env` — even a blank one — is never
 // overwritten. The values are obviously fake and no test makes a live call.
+//
+// ADMIN_EMAIL and ADMIN_PASSWORD are deliberately left alone. Both are optional
+// in `src/lib/env.ts`, which parses without them, and filling them here would
+// open the administrator gate in `prisma/seed.ts` with a published credential
+// for any process that loads this module while the real pair is unset. A run
+// that wants an administrator supplies both variables itself.
 const fill = (name: string, value: string): void => {
   if (process.env[name] === undefined) process.env[name] = value;
 };
@@ -23,8 +29,6 @@ fill('STRIPE_WEBHOOK_SECRET', 'whsec_placeholder');
 fill('CLOUDINARY_CLOUD_NAME', 'placeholder-cloud');
 fill('CLOUDINARY_API_KEY', '123456789012345');
 fill('CLOUDINARY_API_SECRET', 'placeholder_api_secret_000000000000');
-fill('ADMIN_EMAIL', 'admin@example.com');
-fill('ADMIN_PASSWORD', 'Password123!');
 
 export {};
 

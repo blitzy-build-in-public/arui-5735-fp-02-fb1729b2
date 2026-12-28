@@ -2224,7 +2224,13 @@ describe('src/lib/env', () => {
 
   describe('env parsing', () => {
     it('exposes every documented variable and nothing else from process.env', async () => {
-      const { env } = await importEnv();
+      // ADMIN_EMAIL and ADMIN_PASSWORD are optional, so zod emits those two keys
+      // only when the environment supplies them: setting the pair here is what
+      // lets this case observe all thirteen documented variables at once.
+      const { env } = await importEnv({
+        ADMIN_EMAIL: 'owner@example.com',
+        ADMIN_PASSWORD: 'placeholder-admin-passphrase',
+      });
 
       expect(Object.keys(env).sort()).toEqual(
         [

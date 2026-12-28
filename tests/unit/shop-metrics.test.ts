@@ -615,6 +615,45 @@ describe('getShopMetrics against PostgreSQL', () => {
     });
   });
 
+  it('counts only paid shop orders as open orders', async () => {
+    const shopId = await createReportedShop();
+    // A window that ended years before the fixtures: `openOrders` is point-in-time, so each
+    // row below is counted or left out on its payment state alone.
+    const range: ShopMetricsRange = {
+      from: new Date('2020-01-01T00:00:00.000Z'),
+      to: new Date('2020-01-02T00:00:00.000Z'),
+    };
+    const placedAt = new Date('2020-06-01T10:00:00.000Z');
+
+    // Paid and awaiting fulfilment: the parent order and the shop order both carry the
+    // payment instant.
+    await createReportedShopOrder({ shopId, placedAt, status: 'PENDING' });
+    // Paid and in transit with no copy of the instant on the shop order itself: the parent
+    // order's `placedAt` still marks it paid.
+    await createReportedShopOrder({
+      shopId,
+      placedAt,
+      shopOrderPlacedAt: null,
+      status: 'SHIPPED',
+    });
+    // An abandoned checkout: the parent order was never paid and the shop order carries no
+    // instant either, so its `PENDING` status is not enough to make it an open order.
+    await createReportedShopOrder({
+      shopId,
+      placedAt: null,
+      orderPlacedAt: null,
+      shopOrderPlacedAt: null,
+      status: 'PENDING',
+    });
+
+    await expect(getShopMetrics(shopId, range)).resolves.toEqual({
+      revenueCents: 0,
+      unitsSold: 0,
+      openOrders: 2,
+      pendingTransferCents: 0,
+    });
+  });
+
   it('returns zeroed totals for a shop with no orders and no transfers', async () => {
     const shopId = await createReportedShop();
     const from = utcDayStart(new Date());

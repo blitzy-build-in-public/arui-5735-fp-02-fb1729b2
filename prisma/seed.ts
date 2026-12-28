@@ -15,9 +15,9 @@
 //
 // This script is deliberately self-contained: it imports nothing from `src/`, whose
 // `src/lib/env.ts` throws at import unless every Stripe, Cloudinary and next-auth variable is
-// set. It does not import the test placeholder environment either, because that module fills
-// ADMIN_EMAIL and ADMIN_PASSWORD with demo values, which would create an administrator with a
-// published password on any deployment whose environment leaves those two unset.
+// set. It does not import the test placeholder environment either: that module fills
+// DATABASE_URL with a local placeholder when it is unset, which would hide a missing
+// DATABASE_URL instead of failing fast on it.
 
 import { PrismaClient, type Prisma } from '@prisma/client';
 import { hash } from 'bcryptjs';
