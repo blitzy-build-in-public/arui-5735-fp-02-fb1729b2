@@ -1,0 +1,29 @@
+# dependencies
+node_modules/
+
+# Next.js build output
+.next/
+out/
+next-env.d.ts
+
+# TypeScript incremental build info
+*.tsbuildinfo
+
+# test and coverage output
+coverage/
+.vitest/
+
+# environment files: never commit a real one, the example is tracked
+.env
+.env.*
+!.env.example
+
+# logs
+npm-debug.log*
+yarn-error.log*
+*.log
+
+# OS / editor noise
+.DS_Store
+.idea/
+.vscode/
