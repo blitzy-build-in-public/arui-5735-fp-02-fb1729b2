@@ -49,12 +49,19 @@ export function parsePriceToCents(input: string): number {
   const wholePart = decimalPointIndex === -1 ? value : value.slice(0, decimalPointIndex);
   const fractionPart = decimalPointIndex === -1 ? '' : value.slice(decimalPointIndex + 1);
 
-  if (Number(wholePart) > MAX_WHOLE_DOLLARS) {
+  const wholeDollars = Number(wholePart);
+  if (wholeDollars > MAX_WHOLE_DOLLARS) {
     throw new Error(INVALID_PRICE_MESSAGE);
   }
 
   const paddedFraction = (fractionPart + '00').slice(0, 2);
-  return Number(wholePart) * 100 + Number(paddedFraction);
+  const cents = wholeDollars * 100 + Number(paddedFraction);
+  // The whole-dollar guard admits the top dollar value, whose cents past .91
+  // would exceed Number.MAX_SAFE_INTEGER and round to an inexact count.
+  if (!Number.isSafeInteger(cents)) {
+    throw new Error(INVALID_PRICE_MESSAGE);
+  }
+  return cents;
 }
 
 /**
