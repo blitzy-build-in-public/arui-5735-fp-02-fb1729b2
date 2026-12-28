@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" role="img" aria-label="Faceted teardrop pendant">
+  <defs>
+    <linearGradient id="p05-gem" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#e4e2ff"/>
+      <stop offset="1" stop-color="#cac5fe"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="1000" height="1000" fill="#f1f0ff"/>
+
+  <path d="M 210 180 Q 500 240 790 180" fill="none" stroke="#4630c4" stroke-width="16" stroke-linecap="round"/>
+
+  <circle cx="500" cy="262" r="44" fill="none" stroke="#4630c4" stroke-width="16"/>
+
+  <path d="M 500 320 C 500 420 295 470 295 620 A 205 205 0 0 0 705 620 C 705 470 500 420 500 320 Z" fill="url(#p05-gem)" stroke="#553ce0" stroke-width="16" stroke-linejoin="round"/>
+
+  <path d="M 500 430 L 385 630" fill="none" stroke="#a8a0fc" stroke-width="14" stroke-linecap="round"/>
+  <path d="M 500 430 L 615 630" fill="none" stroke="#a8a0fc" stroke-width="14" stroke-linecap="round"/>
+  <path d="M 500 430 L 500 800" fill="none" stroke="#a8a0fc" stroke-width="14" stroke-linecap="round"/>
+
+  <path d="M 452 560 Q 442 625 458 690" fill="none" stroke="#fdfcfb" stroke-width="16" stroke-linecap="round" opacity="0.9"/>
+  <path d="M 548 555 Q 556 610 544 665" fill="none" stroke="#fdfcfb" stroke-width="12" stroke-linecap="round" opacity="0.45"/>
+
+  <path d="M 655 330 L 661 344 L 675 350 L 661 356 L 655 370 L 649 356 L 635 350 L 649 344 Z" fill="#8779f8"/>
+  <path d="M 340 456 L 344 466 L 354 470 L 344 474 L 340 484 L 336 474 L 326 470 L 336 466 Z" fill="#a8a0fc" opacity="0.85"/>
+</svg>

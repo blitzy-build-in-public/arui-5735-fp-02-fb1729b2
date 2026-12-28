@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="400" viewBox="0 0 1600 400">
+  <!-- Brand token hex values transcribed from the :root custom properties in src/app/globals.css. -->
+  <defs>
+    <linearGradient id="banner01-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e4e2ff"/>
+      <stop offset="1" stop-color="#a8a0fc"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="1600" height="400" fill="url(#banner01-bg)"/>
+
+  <!-- Wheel-thrown rings rising behind the vessels. -->
+  <path d="M 530 316 A 270 270 0 0 1 1070 316" fill="none" stroke="#6b57f0" stroke-width="6" opacity="0.18"/>
+  <path d="M 590 316 A 210 210 0 0 1 1010 316" fill="none" stroke="#6b57f0" stroke-width="6" opacity="0.22"/>
+  <path d="M 650 316 A 150 150 0 0 1 950 316" fill="none" stroke="#6b57f0" stroke-width="6" opacity="0.26"/>
+
+  <!-- Kiln shelf the vessels stand on. -->
+  <rect x="200" y="316" width="1200" height="10" rx="5" fill="#4630c4" opacity="0.2"/>
+
+  <!-- Bowl. -->
+  <path d="M 300 250 C 306 296 336 316 380 316 C 424 316 454 296 460 250 Z" fill="#6b57f0" opacity="0.4"/>
+  <ellipse cx="380" cy="250" rx="80" ry="16" fill="#4630c4" opacity="0.3"/>
+
+  <!-- Vase. -->
+  <path d="M 756 92 L 844 92 L 828 132 C 886 168 886 268 800 316 C 714 268 714 168 772 132 Z" fill="#6b57f0" opacity="0.44"/>
+  <ellipse cx="800" cy="92" rx="44" ry="12" fill="#4630c4" opacity="0.32"/>
+
+  <!-- Jug with handle. -->
+  <path d="M 1156 132 L 1244 132 C 1238 176 1262 200 1262 232 C 1262 286 1234 316 1200 316 C 1166 316 1138 286 1138 232 C 1138 200 1162 176 1156 132 Z" fill="#6b57f0" opacity="0.4"/>
+  <path d="M 1250 180 C 1332 186 1332 276 1250 282" fill="none" stroke="#4630c4" stroke-width="12" stroke-linecap="round" opacity="0.34"/>
+  <ellipse cx="1200" cy="132" rx="44" ry="12" fill="#4630c4" opacity="0.3"/>
+
+  <!-- Clay speckles. -->
+  <circle cx="240" cy="124" r="6" fill="#553ce0" opacity="0.25"/>
+  <circle cx="512" cy="96" r="5" fill="#553ce0" opacity="0.22"/>
+  <circle cx="1104" cy="80" r="5" fill="#553ce0" opacity="0.22"/>
+  <circle cx="1384" cy="206" r="7" fill="#553ce0" opacity="0.2"/>
+</svg>

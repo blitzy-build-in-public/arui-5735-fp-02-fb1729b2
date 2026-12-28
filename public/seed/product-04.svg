@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" role="img" aria-label="Three stacked folded fabric bands">
+  <defs>
+    <!-- Fold shading: each band lifts lighter at its top edge and deepens toward the tuck below. -->
+    <linearGradient id="p04-band-top" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#553ce0"/>
+      <stop offset="1" stop-color="#4630c4"/>
+    </linearGradient>
+    <linearGradient id="p04-band-mid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6b57f0"/>
+      <stop offset="1" stop-color="#553ce0"/>
+    </linearGradient>
+    <linearGradient id="p04-band-base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a8a0fc"/>
+      <stop offset="1" stop-color="#8779f8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed brand-100 field, with a brand-50 halo that holds the stack at the centre. -->
+  <rect x="0" y="0" width="1000" height="1000" fill="#e4e2ff"/>
+  <ellipse cx="500" cy="500" rx="390" ry="390" fill="#f1f0ff" opacity="0.7"/>
+
+  <!-- Contact shadow beneath the lowest fold. -->
+  <ellipse cx="500" cy="812" rx="290" ry="22" fill="#cac5fe" opacity="0.6"/>
+
+  <!-- Fold 1: top band. -->
+  <rect x="170" y="218" width="660" height="180" rx="44" fill="url(#p04-band-top)"/>
+  <rect x="216" y="232" width="568" height="14" rx="7" fill="#ffffff" opacity="0.3"/>
+  <path d="M 232 296 L 500 344 L 768 296" fill="none" stroke="#6b57f0" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+  <path d="M 240 368 L 760 368" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-dasharray="10 26" opacity="0.4"/>
+
+  <!-- Gap line separating folds 1 and 2. -->
+  <rect x="214" y="398" width="572" height="12" rx="6" fill="#ffffff"/>
+
+  <!-- Fold 2: middle band. -->
+  <rect x="170" y="410" width="660" height="180" rx="44" fill="url(#p04-band-mid)"/>
+  <rect x="216" y="424" width="568" height="14" rx="7" fill="#ffffff" opacity="0.3"/>
+  <path d="M 232 488 L 500 536 L 768 488" fill="none" stroke="#8779f8" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+  <path d="M 240 560 L 760 560" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-dasharray="10 26" opacity="0.4"/>
+
+  <!-- Gap line separating folds 2 and 3. -->
+  <rect x="214" y="590" width="572" height="12" rx="6" fill="#ffffff"/>
+
+  <!-- Fold 3: bottom band. -->
+  <rect x="170" y="602" width="660" height="180" rx="44" fill="url(#p04-band-base)"/>
+  <rect x="216" y="616" width="568" height="14" rx="7" fill="#ffffff" opacity="0.3"/>
+  <path d="M 232 680 L 500 728 L 768 680" fill="none" stroke="#cac5fe" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+  <path d="M 240 752 L 760 752" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-dasharray="10 26" opacity="0.4"/>
+</svg>

@@ -1,0 +1,61 @@
+<!--
+  Seed placeholder image for product #11 (paper goods): a sealed envelope.
+
+  Every fill and stroke below is a theme colour from src/app/globals.css, written as hex
+  because a standalone SVG asset cannot read a CSS custom property. Converted from the RGB
+  channels that file declares: brand-50 #f1f0ff, brand-100 #e4e2ff, brand-200 #cac5fe,
+  brand-300 #a8a0fc, brand-400 #8779f8, brand-500 #6b57f0, brand-700 #4630c4,
+  brand-800 #3a2a9e, surface-raised #ffffff. A change to one of those channels has to be
+  repeated in these values.
+
+  Product cards and the gallery render this through next/image with object-cover, which
+  crops the edges at non-square viewports, so the motif stays inside x/y 100-900.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000">
+  <defs>
+    <!-- The flap is clipped to this outline so it inherits the body's rounded corners. -->
+    <clipPath id="p11-body-clip">
+      <rect x="180" y="290" width="640" height="420" rx="34" />
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed brand-50 field, with a brand-100 disc holding the motif. -->
+  <rect width="1000" height="1000" fill="#f1f0ff" />
+  <circle cx="500" cy="500" r="372" fill="#e4e2ff" />
+
+  <!-- Depth comes from a low-opacity brand-800 shape rather than a post-processing effect. -->
+  <rect x="180" y="318" width="640" height="420" rx="34" fill="#3a2a9e" opacity="0.1" />
+
+  <g clip-path="url(#p11-body-clip)">
+    <rect x="180" y="290" width="640" height="420" fill="#ffffff" />
+    <!-- Flap: a filled downward chevron whose tip meets the centre of the body. -->
+    <path d="M 180 290 L 820 290 L 500 606 Z" fill="#4630c4" />
+    <!-- Inner seam of the flap, brand-300 over the dark brand-700 flap. -->
+    <path
+      d="M 264 310 L 500 531 L 736 310"
+      fill="none"
+      stroke="#a8a0fc"
+      stroke-width="12"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+  </g>
+
+  <!-- Body outline, drawn after the clipped group so it also rims the flap edge. -->
+  <rect
+    x="180"
+    y="290"
+    width="640"
+    height="420"
+    rx="34"
+    fill="none"
+    stroke="#cac5fe"
+    stroke-width="12"
+  />
+
+  <!-- Wax seal sitting on the flap tip. -->
+  <circle cx="500" cy="614" r="74" fill="#3a2a9e" opacity="0.16" />
+  <circle cx="500" cy="606" r="74" fill="#6b57f0" />
+  <circle cx="500" cy="606" r="46" fill="none" stroke="#8779f8" stroke-width="12" />
+  <circle cx="500" cy="606" r="18" fill="#e4e2ff" />
+</svg>

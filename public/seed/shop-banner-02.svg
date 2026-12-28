@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="400" viewBox="0 0 1600 400">
+  <defs>
+    <linearGradient id="banner02-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6b57f0"/>
+      <stop offset="0.55" stop-color="#4630c4"/>
+      <stop offset="1" stop-color="#32257d"/>
+    </linearGradient>
+    <clipPath id="banner02-panel">
+      <rect x="200" y="60" width="1200" height="280" rx="28"/>
+    </clipPath>
+  </defs>
+
+  <rect x="0" y="0" width="1600" height="400" fill="url(#banner02-bg)"/>
+
+  <polygon points="980,0 1250,0 870,400 600,400" fill="#8779f8" opacity="0.14"/>
+  <polygon points="1300,0 1380,0 1000,400 920,400" fill="#a8a0fc" opacity="0.12"/>
+
+  <rect x="200" y="60" width="1200" height="280" rx="28" fill="#8779f8" opacity="0.16"/>
+
+  <g clip-path="url(#banner02-panel)">
+    <g stroke="#e4e2ff" stroke-width="2" opacity="0.3">
+      <line x1="260" y1="60" x2="260" y2="340"/>
+      <line x1="350" y1="60" x2="350" y2="340"/>
+      <line x1="440" y1="60" x2="440" y2="340"/>
+      <line x1="530" y1="60" x2="530" y2="340"/>
+      <line x1="620" y1="60" x2="620" y2="340"/>
+      <line x1="710" y1="60" x2="710" y2="340"/>
+      <line x1="800" y1="60" x2="800" y2="340"/>
+      <line x1="890" y1="60" x2="890" y2="340"/>
+      <line x1="980" y1="60" x2="980" y2="340"/>
+      <line x1="1070" y1="60" x2="1070" y2="340"/>
+      <line x1="1160" y1="60" x2="1160" y2="340"/>
+      <line x1="1250" y1="60" x2="1250" y2="340"/>
+      <line x1="1340" y1="60" x2="1340" y2="340"/>
+    </g>
+
+    <g stroke="#e4e2ff" stroke-width="2" opacity="0.45">
+      <line x1="200" y1="100" x2="1400" y2="100"/>
+      <line x1="200" y1="140" x2="1400" y2="140"/>
+      <line x1="200" y1="180" x2="1400" y2="180"/>
+      <line x1="200" y1="220" x2="1400" y2="220"/>
+      <line x1="200" y1="260" x2="1400" y2="260"/>
+      <line x1="200" y1="300" x2="1400" y2="300"/>
+    </g>
+
+    <path d="M240 190 Q380 100 520 190 T800 190 T1080 190 T1360 190" fill="none" stroke="#fdfcfb" stroke-width="7" stroke-linecap="round" opacity="0.5"/>
+    <path d="M240 250 Q380 190 520 250 T800 250 T1080 250 T1360 250" fill="none" stroke="#a8a0fc" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
+
+    <circle cx="240" cy="190" r="12" fill="#e4e2ff" opacity="0.85"/>
+    <circle cx="1360" cy="190" r="12" fill="#e4e2ff" opacity="0.85"/>
+  </g>
+
+  <rect x="200" y="60" width="1200" height="280" rx="28" fill="none" stroke="#a8a0fc" stroke-width="2" opacity="0.5"/>
+</svg>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000">
+  <!-- Colour values are the hex equivalents of the colour tokens declared in
+       src/app/globals.css; an SVG cannot read CSS custom properties. -->
+  <rect width="1000" height="1000" fill="#f6f4f1"/>
+  <rect x="80" y="80" width="840" height="840" rx="104" fill="#e4e2ff"/>
+  <ellipse cx="500" cy="772" rx="240" ry="34" fill="#a8a0fc" fill-opacity="0.5"/>
+  <rect x="248" y="470" width="504" height="272" rx="104" fill="#8779f8"/>
+  <rect x="312" y="514" width="376" height="46" rx="23" fill="#fdfcfb" fill-opacity="0.9"/>
+  <rect x="330" y="602" width="340" height="40" rx="20" fill="#553ce0" fill-opacity="0.35"/>
+  <g fill="#cac5fe" stroke="#553ce0" stroke-width="16">
+    <circle cx="355" cy="370" r="62"/>
+    <circle cx="500" cy="268" r="46"/>
+    <circle cx="650" cy="392" r="64"/>
+    <circle cx="258" cy="304" r="30"/>
+    <circle cx="738" cy="238" r="26"/>
+  </g>
+  <g fill="#fdfcfb" fill-opacity="0.7">
+    <circle cx="337" cy="350" r="15"/>
+    <circle cx="626" cy="372" r="17"/>
+    <circle cx="487" cy="255" r="11"/>
+  </g>
+</svg>

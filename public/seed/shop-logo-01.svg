@@ -1,0 +1,10 @@
+<!-- Placeholder logo for the first seeded shop: a ceramic bowl on a foot inside a rounded-square
+     badge. An SVG cannot read CSS custom properties, so the two fills carry the literal hex of the
+     brand-600 and surface tokens declared in src/app/globals.css. No ids and no external references,
+     so inlining the mark cannot collide with anything else on the page. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect x="0" y="0" width="256" height="256" rx="48" fill="#553CE0"/>
+  <rect x="48" y="62" width="160" height="28" rx="14" fill="#FDFCFB"/>
+  <path d="M 64 86 H 192 C 192 138 164 178 128 178 C 92 178 64 138 64 86 Z" fill="#FDFCFB"/>
+  <path d="M 106 168 H 150 V 182 Q 150 194 138 194 H 118 Q 106 194 106 182 Z" fill="#FDFCFB"/>
+</svg>

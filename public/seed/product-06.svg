@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000">
+  <defs>
+    <linearGradient id="p06-panel" x1="0.06" y1="0.04" x2="0.94" y2="0.96">
+      <stop offset="0" stop-color="#e4e2ff"/>
+      <stop offset="1" stop-color="#cac5fe"/>
+    </linearGradient>
+    <clipPath id="p06-clip-upper">
+      <rect x="0" y="0" width="1000" height="420"/>
+    </clipPath>
+    <clipPath id="p06-clip-a-c">
+      <circle cx="570" cy="419" r="80"/>
+    </clipPath>
+    <clipPath id="p06-clip-b-c">
+      <circle cx="685" cy="581" r="80"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1000" height="1000" fill="#f6f4f1"/>
+  <rect x="120" y="120" width="760" height="760" rx="140" fill="url(#p06-panel)"/>
+  <rect x="150" y="150" width="700" height="700" rx="110" fill="none" stroke="#ffffff" stroke-width="5" opacity="0.6"/>
+
+  <circle cx="385" cy="410" r="185" fill="none" stroke="#ffffff" stroke-width="62"/>
+  <circle cx="385" cy="410" r="185" fill="none" stroke="#4630c4" stroke-width="46"/>
+
+  <circle cx="615" cy="410" r="185" fill="none" stroke="#ffffff" stroke-width="62"/>
+  <circle cx="615" cy="410" r="185" fill="none" stroke="#6b57f0" stroke-width="46"/>
+
+  <g clip-path="url(#p06-clip-upper)">
+    <circle cx="385" cy="410" r="185" fill="none" stroke="#ffffff" stroke-width="62"/>
+    <circle cx="385" cy="410" r="185" fill="none" stroke="#4630c4" stroke-width="46"/>
+  </g>
+
+  <circle cx="500" cy="590" r="185" fill="none" stroke="#ffffff" stroke-width="62"/>
+  <circle cx="500" cy="590" r="185" fill="none" stroke="#4630c4" stroke-width="46"/>
+
+  <g clip-path="url(#p06-clip-a-c)">
+    <circle cx="385" cy="410" r="185" fill="none" stroke="#ffffff" stroke-width="62"/>
+    <circle cx="385" cy="410" r="185" fill="none" stroke="#4630c4" stroke-width="46"/>
+  </g>
+
+  <g clip-path="url(#p06-clip-b-c)">
+    <circle cx="615" cy="410" r="185" fill="none" stroke="#ffffff" stroke-width="62"/>
+    <circle cx="615" cy="410" r="185" fill="none" stroke="#6b57f0" stroke-width="46"/>
+  </g>
+
+  <circle cx="250" cy="760" r="14" fill="#a8a0fc"/>
+  <circle cx="770" cy="230" r="14" fill="#a8a0fc"/>
+</svg>

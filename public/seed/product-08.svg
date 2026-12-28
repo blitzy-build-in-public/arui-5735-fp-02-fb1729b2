@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000">
+  <!-- Colour values mirror the :root custom properties in src/app/globals.css, which an SVG cannot read. -->
+  <defs>
+    <linearGradient id="p08-disc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e4e2ff"/>
+      <stop offset="1" stop-color="#cac5fe"/>
+    </linearGradient>
+  </defs>
+
+  <!--
+    The disc bleeds so the square reads full at 1:1, while the crossed implements stay inside the
+    band a 16:9 crop keeps: product-gallery renders the first photo with object-cover in an
+    aspect-video box, which discards everything above y=219 and below y=781 of this square.
+  -->
+  <rect width="1000" height="1000" fill="#f1f0ff"/>
+  <circle cx="500" cy="500" r="390" fill="url(#p08-disc)"/>
+  <circle cx="500" cy="500" r="390" fill="none" stroke="#cac5fe" stroke-width="16"/>
+
+  <g transform="rotate(45 500 500)">
+    <rect x="464" y="428" width="72" height="422" rx="36" fill="#8779f8"/>
+    <ellipse cx="500" cy="302" rx="100" ry="134" fill="#4630c4"/>
+    <ellipse cx="472" cy="270" rx="34" ry="58" fill="#6b57f0" opacity="0.55"/>
+  </g>
+
+  <g transform="rotate(-45 500 500)">
+    <rect x="462" y="422" width="76" height="428" rx="38" fill="#8779f8"/>
+    <circle cx="500" cy="320" r="126" fill="#4630c4"/>
+    <circle cx="474" cy="294" r="40" fill="#6b57f0" opacity="0.55"/>
+  </g>
+
+  <circle cx="500" cy="500" r="42" fill="#553ce0"/>
+  <circle cx="500" cy="500" r="15" fill="#e4e2ff"/>
+</svg>

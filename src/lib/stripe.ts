@@ -11,7 +11,17 @@ import { env } from '@/lib/env';
 export const stripe: Stripe = new Stripe(env.STRIPE_SECRET_KEY);
 
 /**
- * The Stripe SDK client type that domain services accept as an injected
- * parameter, so tests can pass a fake client cast to it without module mocking.
+ * The Stripe operations this application performs, as an injectable port:
+ * domain services accept a `StripeClient`, production passes the singleton
+ * above, and tests pass a hand-written double with no module mocking and no
+ * cast. Every member keeps the SDK's own resource type, so a call through the
+ * port is still checked against the SDK's parameter, option and result types.
  */
-export type StripeClient = Stripe;
+export interface StripeClient {
+  paymentIntents: Pick<Stripe.PaymentIntentsResource, 'create' | 'retrieve' | 'cancel'>;
+  refunds: Pick<Stripe.RefundsResource, 'create'>;
+  transfers: Pick<Stripe.TransfersResource, 'create' | 'createReversal'>;
+  accounts: Pick<Stripe.AccountsResource, 'create' | 'retrieve'>;
+  accountLinks: Pick<Stripe.AccountLinksResource, 'create'>;
+  webhooks: Pick<Stripe.Webhooks, 'constructEvent'>;
+}

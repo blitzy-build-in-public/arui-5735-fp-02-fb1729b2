@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" role="img" aria-label="Wooden plank with wood-grain rings">
+  <defs>
+    <clipPath id="p07-plank-clip">
+      <rect x="170" y="290" width="660" height="420" rx="24" />
+    </clipPath>
+  </defs>
+
+  <rect x="0" y="0" width="1000" height="1000" fill="#e4e2ff" />
+
+  <rect x="196" y="316" width="660" height="420" rx="24" fill="#553ce0" fill-opacity="0.45" />
+
+  <rect x="170" y="290" width="660" height="420" rx="24" fill="#4630c4" />
+
+  <g clip-path="url(#p07-plank-clip)" fill="none" stroke-width="16">
+    <ellipse cx="392" cy="500" rx="64" ry="58" stroke="#6b57f0" />
+    <ellipse cx="392" cy="500" rx="126" ry="112" stroke="#3a2a9e" />
+    <ellipse cx="392" cy="500" rx="192" ry="166" stroke="#6b57f0" />
+    <ellipse cx="392" cy="500" rx="262" ry="222" stroke="#3a2a9e" />
+    <ellipse cx="392" cy="500" rx="338" ry="282" stroke="#6b57f0" />
+    <ellipse cx="392" cy="500" rx="390" ry="330" stroke="#3a2a9e" />
+  </g>
+
+  <rect x="170" y="290" width="660" height="420" rx="24" fill="none" stroke="#553ce0" stroke-width="16" />
+
+  <circle cx="756" cy="372" r="58" fill="#a8a0fc" />
+  <circle cx="756" cy="372" r="34" fill="none" stroke="#4630c4" stroke-width="12" />
+  <circle cx="756" cy="372" r="10" fill="#4630c4" />
+</svg>

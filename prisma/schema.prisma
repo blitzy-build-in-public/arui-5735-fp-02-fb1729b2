@@ -1,0 +1,568 @@
+// Prisma schema for the handmade-crafts marketplace.
+//
+// Prisma Migrate is the only schema authority: prisma/migrations is generated from this
+// file, and the two CHECK constraints PSL cannot express — ProductVariant.stock >= 0 and
+// Review.rating BETWEEN 1 AND 5 — live in a hand-authored migration beside the
+// CREATE EXTENSION IF NOT EXISTS pg_trgm that the trigram indexes below depend on.
+//
+// Conventions held across every model: cuid() string ids (next-auth's JWT `sub` is a
+// string, so a session id needs no conversion), integer cents in a single USD currency
+// for every money field, and Prisma's default table and column naming, so every table is
+// named exactly like its model and every column exactly like its field.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Account role. BUYER is the default on registration; SELLER is granted when the account
+/// creates its shop; ADMIN unlocks /admin.
+enum Role {
+  BUYER
+  SELLER
+  ADMIN
+}
+
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+/// Declared in rank order, STANDARD < EXPRESS < PRIORITY, which is what the search
+/// "at or faster than the requested speed" filter compares.
+enum ShippingSpeed {
+  STANDARD
+  EXPRESS
+  PRIORITY
+}
+
+enum OrderStatus {
+  AWAITING_PAYMENT
+  PAID
+  PARTIALLY_REFUNDED
+  REFUNDED
+  CANCELLED
+}
+
+enum ShopOrderStatus {
+  PENDING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+/// PENDING is written when payment succeeds; TRANSFERRED when the Stripe transfer is
+/// created at shipment; REVERSAL_FAILED when a refund could not be recovered from the
+/// seller's connected balance and the reversal is retryable.
+enum TransferStatus {
+  PENDING
+  TRANSFERRED
+  REVERSED
+  REVERSAL_FAILED
+  CANCELLED
+}
+
+enum DisputeStatus {
+  OPEN
+  REFUNDED
+  REJECTED
+}
+
+/// BUYER disputes are opened from the order page; STRIPE_CHARGEBACK rows are recorded from
+/// the charge.dispute.created webhook for administrative attention.
+enum DisputeSource {
+  BUYER
+  STRIPE_CHARGEBACK
+}
+
+enum ShopOrderEventType {
+  PLACED
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+  DISPUTE_OPENED
+  DISPUTE_RESOLVED
+}
+
+/// A marketplace account. One user may own at most one shop, and `suspendedAt` blocks the
+/// next guard call even while an issued JWT is still valid.
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  name         String
+  role         Role      @default(BUYER)
+  suspendedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  shop             Shop?
+  cart             Cart?
+  orders           Order[]
+  wishlistItems    WishlistItem[]
+  reviews          Review[]
+  disputesOpened   Dispute[]         @relation("DisputeOpenedBy")
+  disputesResolved Dispute[]         @relation("DisputeResolvedBy")
+  refundsCreated   Refund[]          @relation("RefundCreatedBy")
+  shopOrderEvents  ShopOrderEvent[]  @relation("ShopOrderEventCreatedBy")
+  platformSettings PlatformSetting[] @relation("PlatformSettingUpdatedBy")
+
+  @@index([role])
+}
+
+/// A seller's branded storefront. The two capability flags are written only by the
+/// account.updated webhook, and a product can be published only while `stripeChargesEnabled`
+/// is true.
+model Shop {
+  id                   String   @id @default(cuid())
+  ownerId              String   @unique
+  name                 String
+  slug                 String   @unique
+  bannerPublicId       String?
+  bannerUrl            String?
+  logoPublicId         String?
+  logoUrl              String?
+  about                String?
+  locationCity         String
+  locationRegion       String
+  locationCountry      String
+  stripeAccountId      String?  @unique
+  stripeChargesEnabled Boolean  @default(false)
+  stripePayoutsEnabled Boolean  @default(false)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  owner           User             @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  products        Product[]
+  shippingRates   ShippingRate[]
+  shopOrders      ShopOrder[]
+  reviews         Review[]
+  sellerTransfers SellerTransfer[]
+
+  @@index([locationCountry, locationRegion, locationCity])
+}
+
+/// Seeded taxonomy. Category is a search filter and has no mutation surface.
+model Category {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  products Product[]
+}
+
+/// A listing. `averageRating` and `ratingCount` are denormalized from Review so the rating
+/// filter and the product card need no aggregate; public queries hard-filter on
+/// `status = ACTIVE`.
+model Product {
+  id            String        @id @default(cuid())
+  shopId        String
+  categoryId    String
+  slug          String        @unique
+  title         String
+  description   String
+  priceCents    Int
+  currency      String        @default("USD")
+  status        ProductStatus @default(DRAFT)
+  optionNames   String[]      @default([])
+  averageRating Float?
+  ratingCount   Int           @default(0)
+  publishedAt   DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  shop          Shop                  @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  category      Category              @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  images        ProductImage[]
+  variants      ProductVariant[]
+  shippingRates ProductShippingRate[]
+  reviews       Review[]
+  wishlistItems WishlistItem[]
+
+  @@index([shopId, status])
+  @@index([status, categoryId])
+  @@index([priceCents])
+  @@index([averageRating])
+  @@index([publishedAt])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([description(ops: raw("gin_trgm_ops"))], type: Gin)
+}
+
+/// A Cloudinary-backed product photo. `publicId` is the asset identifier deletion is gated on.
+model ProductImage {
+  id        String   @id @default(cuid())
+  productId String
+  publicId  String   @unique
+  url       String
+  width     Int?
+  height    Int?
+  position  Int      @default(0)
+  altText   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, position])
+}
+
+/// Inventory is tracked per variant only — a product always has at least one variant.
+/// `optionKey` is the canonical serialization of `options`, so the same size/colour
+/// combination cannot be stored twice for one product; `stock` is the sole quantity a
+/// purchase decrements, and a database CHECK keeps it from going negative.
+model ProductVariant {
+  id         String   @id @default(cuid())
+  productId  String
+  optionKey  String
+  label      String
+  options    Json
+  priceCents Int
+  stock      Int
+  sku        String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  product   Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems CartItem[]
+
+  @@unique([productId, optionKey])
+}
+
+/// A shop-level flat shipping price that products opt into through ProductShippingRate.
+model ShippingRate {
+  id         String        @id @default(cuid())
+  shopId     String
+  name       String
+  speed      ShippingSpeed
+  priceCents Int
+  minDays    Int
+  maxDays    Int
+  isActive   Boolean       @default(true)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  shop     Shop                  @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  products ProductShippingRate[]
+
+  @@unique([shopId, name])
+  @@index([speed])
+}
+
+/// Join table: which of a shop's shipping rates a product offers.
+model ProductShippingRate {
+  productId      String
+  shippingRateId String
+  createdAt      DateTime @default(now())
+
+  product      Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  shippingRate ShippingRate @relation(fields: [shippingRateId], references: [id], onDelete: Cascade)
+
+  @@id([productId, shippingRateId])
+  @@index([shippingRateId])
+}
+
+/// One cart per signed-in user and one per guest cookie: the guest cart is keyed by the
+/// `hm_cart` cookie's `sessionCartId` and merged into the user's cart at sign-in.
+model Cart {
+  id            String   @id @default(cuid())
+  userId        String?  @unique
+  sessionCartId String?  @unique
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user  User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartItem[]
+}
+
+/// Prices are never stored on a cart line: they are read live and snapshotted into the
+/// order at checkout, so a price change applies to every open cart at once.
+model CartItem {
+  id        String   @id @default(cuid())
+  cartId    String
+  variantId String
+  quantity  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cart    Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, variantId])
+  @@index([variantId])
+}
+
+/// A saved product for one signed-in user, kept separate from the cart.
+model WishlistItem {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@index([productId])
+}
+
+/// One checkout attempt, which is also the purchase record. `checkoutKey` is the
+/// client-minted idempotency key, so a double-fired submit resolves to this same order and
+/// the same PaymentIntent instead of charging twice. `stripePaymentIntentId` is null while
+/// the order awaits payment, and only the display-only card brand and last four digits are
+/// stored — no card data ever reaches this database.
+model Order {
+  id                    String      @id @default(cuid())
+  orderNumber           String      @unique
+  buyerId               String
+  status                OrderStatus @default(AWAITING_PAYMENT)
+  currency              String      @default("USD")
+  subtotalCents         Int
+  shippingCents         Int
+  totalCents            Int
+  checkoutKey           String      @unique
+  stripePaymentIntentId String?     @unique
+  paymentBrand          String?
+  paymentLast4          String?
+  receiptEmail          String
+  /// Snapshot of the delivery address at order creation, so a later profile edit never
+  /// rewrites a placed order. Each ShopOrder carries its own copy of these columns.
+  shipToName            String
+  shipToLine1           String
+  shipToLine2           String?
+  shipToCity            String
+  shipToRegion          String
+  shipToPostalCode      String
+  shipToCountry         String
+  shipToPhone           String?
+  /// Set when payment succeeds; null while the order awaits payment or was abandoned unpaid.
+  placedAt              DateTime?
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  buyer      User        @relation(fields: [buyerId], references: [id], onDelete: Restrict)
+  shopOrders ShopOrder[]
+  refunds    Refund[]
+  disputes   Dispute[]
+
+  @@index([buyerId, createdAt])
+  @@index([status])
+}
+
+/// One seller's share of an order. Every amount is derived and stored here rather than
+/// recomputed at display time, so what the buyer was charged, what the platform kept and
+/// what the seller was transferred reconcile without a second source.
+model ShopOrder {
+  id                  String          @id @default(cuid())
+  orderId             String
+  shopId              String
+  status              ShopOrderStatus @default(PENDING)
+  subtotalCents       Int
+  shippingCents       Int
+  /// The commission rate in force when this shop order was priced. Snapshotted so a later
+  /// admin change of the platform fee never rewrites the history of an existing order.
+  platformFeeBps      Int
+  platformFeeCents    Int
+  transferAmountCents Int
+  /// Snapshot of the chosen ShippingRate at order creation.
+  shippingRateName    String
+  shippingSpeed       ShippingSpeed
+  shippingMinDays     Int
+  shippingMaxDays     Int
+  /// Delivery-address snapshot copied from the parent order at creation, so the seller can
+  /// ship without ever reading the Order row and cannot see what else the buyer bought.
+  shipToName          String
+  shipToLine1         String
+  shipToLine2         String?
+  shipToCity          String
+  shipToRegion        String
+  shipToPostalCode    String
+  shipToCountry       String
+  shipToPhone         String?
+  trackingCarrier     String?
+  trackingNumber      String?
+  shippedAt           DateTime?
+  deliveredAt         DateTime?
+  cancelledReason     String?
+  /// Set by markOrderPaid to the order's placedAt, so the daily revenue grouping reads this
+  /// table without joining Order.
+  placedAt            DateTime?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  order    Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  shop     Shop             @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  items    OrderItem[]
+  events   ShopOrderEvent[]
+  transfer SellerTransfer?
+  refunds  Refund[]
+  disputes Dispute[]
+
+  @@unique([orderId, shopId])
+  @@index([shopId, status])
+  @@index([shopId, placedAt])
+}
+
+/// A purchased line, frozen at order creation and never mutated afterwards. `productId` and
+/// `variantId` are loose references with no foreign key, so purchase history survives any
+/// catalogue change.
+model OrderItem {
+  id                   String   @id @default(cuid())
+  shopOrderId          String
+  productId            String?
+  variantId            String?
+  titleSnapshot        String
+  variantLabelSnapshot String
+  imageUrlSnapshot     String?
+  unitPriceCents       Int
+  quantity             Int
+  lineTotalCents       Int
+  createdAt            DateTime @default(now())
+
+  shopOrder ShopOrder @relation(fields: [shopOrderId], references: [id], onDelete: Cascade)
+  review    Review?
+
+  @@index([shopOrderId])
+  @@index([productId])
+}
+
+/// A verified review: one per purchased OrderItem — so a line of quantity three still
+/// yields one review — written only by that order's buyer after delivery. The unique
+/// `orderItemId` carries that rule, and a database CHECK keeps `rating` between 1 and 5.
+model Review {
+  id          String   @id @default(cuid())
+  productId   String
+  shopId      String
+  orderItemId String   @unique
+  authorId    String
+  rating      Int
+  title       String?
+  body        String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  shop      Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  author    User      @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([productId, createdAt])
+  @@index([shopId])
+  @@index([authorId])
+}
+
+/// The payout ledger. A PENDING row is written when payment succeeds so payout history can
+/// show pending earnings; the Stripe transfer itself is created once, when the seller marks
+/// the shop order shipped.
+model SellerTransfer {
+  id                String         @id @default(cuid())
+  shopOrderId       String         @unique
+  shopId            String
+  amountCents       Int
+  currency          String         @default("USD")
+  status            TransferStatus @default(PENDING)
+  transferGroup     String
+  stripeTransferId  String?        @unique
+  lastTransferError String?
+  transferredAt     DateTime?
+  reversedAt        DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  shopOrder ShopOrder @relation(fields: [shopOrderId], references: [id], onDelete: Cascade)
+  shop      Shop      @relation(fields: [shopId], references: [id], onDelete: Restrict)
+
+  @@index([shopId, status])
+}
+
+/// A Stripe refund. `shopOrderId` and `createdById` are nullable so the order-level
+/// stock-conflict refund is one row with no shop order and no acting user, while an admin
+/// dispute refund writes one row per shop order carrying the administrator's id.
+model Refund {
+  id             String   @id @default(cuid())
+  orderId        String
+  shopOrderId    String?
+  amountCents    Int
+  reason         String
+  stripeRefundId String   @unique
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  order     Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  shopOrder ShopOrder? @relation(fields: [shopOrderId], references: [id], onDelete: SetNull)
+  createdBy User?      @relation("RefundCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([shopOrderId])
+}
+
+/// A buyer-raised dispute or a recorded card-network chargeback. "One open dispute per shop
+/// order" is an application-level rule in openDispute; no partial unique index expresses it.
+model Dispute {
+  id             String        @id @default(cuid())
+  shopOrderId    String
+  orderId        String
+  openedById     String
+  source         DisputeSource
+  reason         String
+  status         DisputeStatus @default(OPEN)
+  resolutionNote String?
+  resolvedById   String?
+  resolvedAt     DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  shopOrder  ShopOrder @relation(fields: [shopOrderId], references: [id], onDelete: Cascade)
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  openedBy   User      @relation("DisputeOpenedBy", fields: [openedById], references: [id], onDelete: Restrict)
+  resolvedBy User?     @relation("DisputeResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([shopOrderId, status])
+  @@index([status])
+  @@index([orderId])
+}
+
+/// Append-only timeline of one shop order's transitions, which is what the buyer's order
+/// tracking page renders.
+model ShopOrderEvent {
+  id          String             @id @default(cuid())
+  shopOrderId String
+  type        ShopOrderEventType
+  message     String?
+  createdById String?
+  createdAt   DateTime           @default(now())
+
+  shopOrder ShopOrder @relation(fields: [shopOrderId], references: [id], onDelete: Cascade)
+  createdBy User?     @relation("ShopOrderEventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([shopOrderId, createdAt])
+}
+
+/// Key/value platform configuration. The seed writes platform_fee_bps = 1500 (15.00%).
+model PlatformSetting {
+  key         String   @id
+  value       String
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  updatedBy User? @relation("PlatformSettingUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
+/// The webhook dedupe ledger: `stripeEventId` is unique, so a replayed delivery is a no-op.
+/// The row is inserted before any side effect and deleted again when processing fails, which
+/// is what lets Stripe's retry reprocess the event.
+model WebhookEvent {
+  id            String   @id @default(cuid())
+  stripeEventId String   @unique
+  type          String
+  processedAt   DateTime @default(now())
+}
