@@ -15,10 +15,12 @@ const nextConfig = {
 
   // Everything else stays at Next's defaults on purpose: no experimental flags,
   // no custom webpack config, no headers()/CSP block, no poweredByHeader tweak.
-  // `images.unoptimized` is deliberately not set globally — Cloudinary's CDN
-  // performs the f_auto/q_auto/c_fill transforms, so the components showing
-  // Cloudinary images opt out per next/image call while the local seeded SVGs
-  // under public/seed keep Next's optimizer.
+  // `images.unoptimized` is deliberately not set globally, and
+  // `images.dangerouslyAllowSVG` stays unset: every next/image call site — the
+  // Cloudinary delivery URLs and the local seeded SVGs under public/seed alike —
+  // passes `unoptimized` per call, because Cloudinary's CDN performs the
+  // f_auto/q_auto/c_fill transforms while Next's optimizer refuses an SVG source
+  // (image/svg*) with a 400 unless `dangerouslyAllowSVG` is enabled.
 };
 
 export default nextConfig;
