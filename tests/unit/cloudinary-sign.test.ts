@@ -61,7 +61,14 @@ function expectedSignature(params: Record<string, string | number>): string {
 let destroySpy: MockInstance;
 
 beforeEach(() => {
-  destroySpy = vi.spyOn(cloudinary.uploader, 'destroy');
+  // `uploader.destroy` is replaced before any test runs and the replacement
+  // rejects by default, so no test in this suite can reach Cloudinary: a
+  // regression that let a request through would fail on this stub instead of
+  // deleting a real asset. Tests that exercise the destroy path replace the
+  // stub's behaviour with `mockResolvedValue` / `mockRejectedValue`.
+  destroySpy = vi
+    .spyOn(cloudinary.uploader, 'destroy')
+    .mockRejectedValue(new Error('cloudinary.uploader.destroy is stubbed in this suite'));
 });
 
 afterEach(() => {
@@ -94,6 +101,32 @@ describe('signImageUpload', () => {
     expect(result.allowedFormats).toBe(EXPECTED_ALLOWED_FORMATS);
     expect(result.cloudName).toBe(env.CLOUDINARY_CLOUD_NAME);
     expect(result.apiKey).toBe(env.CLOUDINARY_API_KEY);
+    // Exactly the seven fields the upload form posts and nothing else: an eighth
+    // field is either a credential handed to the browser or a parameter the
+    // caller could try to send unsigned.
+    expect(Object.keys(result).sort()).toEqual([
+      'allowedFormats',
+      'apiKey',
+      'cloudName',
+      'folder',
+      'publicId',
+      'signature',
+      'timestamp',
+    ]);
+  });
+
+  it('chooses the public id server-side as one segment inside the shop folder', () => {
+    const result = signImageUpload('shop-1');
+
+    // Cloudinary stores an upload at `<folder>/<public_id>`, so the two signed
+    // fields compose the asset id that `destroyShopImage` later requires to
+    // start with `shops/shop-1/`. A separator or a dot segment in the id would
+    // place the asset, or the deletion, in another tenant's folder.
+    expect(result.publicId).not.toContain('/');
+    expect(result.publicId).not.toContain('..');
+    expect(`${result.folder}/${result.publicId}`).toMatch(
+      new RegExp(`^shops/shop-1/${FIXED_NOW}-${UUID_V4}$`),
+    );
   });
 
   it('signs exactly the four allowlisted fields, matching an independent SHA-1', () => {
@@ -107,6 +140,11 @@ describe('signImageUpload', () => {
     };
 
     expect(result.signature).toBe(expectedSignature(signed));
+    // The SDK's own helper over the same four fields agrees, so the value is
+    // what Cloudinary will recompute when the browser posts the upload form.
+    expect(result.signature).toBe(
+      cloudinary.utils.api_sign_request(signed, env.CLOUDINARY_API_SECRET),
+    );
   });
 
   it('cannot be extended with a client-supplied field riding the signature', () => {
@@ -121,14 +159,50 @@ describe('signImageUpload', () => {
     });
 
     expect(result.signature).not.toBe(withExtraField);
+
+    // A caller-chosen public id is a different signed message, so the id the
+    // server picked cannot be swapped for one the caller prefers.
+    const forClientChosenPublicId = expectedSignature({
+      allowed_formats: EXPECTED_ALLOWED_FORMATS,
+      folder: result.folder,
+      public_id: 'shops/shop-1/client-chosen',
+      timestamp: result.timestamp,
+    });
+
+    expect(result.signature).not.toBe(forClientChosenPublicId);
   });
 
-  it('hands back a fresh public id per call', () => {
+  it('never returns the API secret and returns a full-length hex signature', () => {
+    const result = signImageUpload('shop-1');
+
+    expect(JSON.stringify(result)).not.toContain(env.CLOUDINARY_API_SECRET);
+    expect(Object.hasOwn(result, 'apiSecret')).toBe(false);
+    expect(Object.hasOwn(result, 'secret')).toBe(false);
+    // SHA-1 in lowercase hex: 40 characters, no whitespace.
+    expect(result.signature).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('hands back a fresh public id per call for the same shop folder', () => {
     const first = signImageUpload('shop-1');
     const second = signImageUpload('shop-1');
 
     expect(first.publicId).not.toBe(second.publicId);
     expect(first.signature).not.toBe(second.signature);
+    expect(first.folder).toBe('shops/shop-1');
+    expect(second.folder).toBe('shops/shop-1');
+    expect(first.allowedFormats).toBe(EXPECTED_ALLOWED_FORMATS);
+    expect(second.allowedFormats).toBe(EXPECTED_ALLOWED_FORMATS);
+  });
+
+  it('stamps the current time rather than a cached value', () => {
+    vi.useRealTimers();
+    const before = Math.floor(Date.now() / 1000);
+    const result = signImageUpload('shop-1');
+    const after = Math.floor(Date.now() / 1000);
+
+    expect(Number.isInteger(result.timestamp)).toBe(true);
+    expect(result.timestamp).toBeGreaterThanOrEqual(before);
+    expect(result.timestamp).toBeLessThanOrEqual(after);
   });
 
   it.each(['shop-1', 'Shop_09', 'A-z_0-9', 'a'.repeat(64)])(
@@ -195,13 +269,20 @@ describe('destroyShopImage', () => {
     ['a shop sharing the id prefix', 'shop-1', 'shops/shop-10/asset'],
     ['a public id equal to the folder prefix', 'shop-1', 'shops/shop-1/'],
     ['a public id shorter than the prefix', 'shop-1', 'shops/shop-1'],
+    ['a public id outside every shop folder', 'shop-1', 'logo'],
     ['a traversal out of the folder', 'shop-1', 'shops/shop-1/../shop-2/asset'],
     ['a traversal inside the segment', 'shop-1', 'shops/shop-1/a..b'],
+    ['a dot-prefixed segment', 'shop-1', 'shops/shop-1/..hidden'],
     ['an invalid shop id', 'bad/id', 'shops/bad/id/asset'],
     ['an empty public id', 'shop-1', ''],
   ])('refuses %s before any SDK call', async (_label, shopId, publicId) => {
     await expect(destroyShopImage(shopId, publicId)).rejects.toBeInstanceOf(UploadValidationError);
-    await expect(destroyShopImage(shopId, publicId)).rejects.toThrow('Image does not belong to this shop');
+    await expect(destroyShopImage(shopId, publicId)).rejects.toMatchObject({
+      code: 'UPLOAD_VALIDATION_FAILED',
+    });
+    await expect(destroyShopImage(shopId, publicId)).rejects.toThrow(
+      'Image does not belong to this shop',
+    );
     expect(destroySpy).not.toHaveBeenCalled();
   });
 
@@ -209,9 +290,9 @@ describe('destroyShopImage', () => {
     await expect(destroyShopImage('shop-1', null as unknown as string)).rejects.toBeInstanceOf(
       UploadValidationError,
     );
-    await expect(destroyShopImage('shop-1', 42 as unknown as string)).rejects.toBeInstanceOf(
-      UploadValidationError,
-    );
+    await expect(destroyShopImage('shop-1', 42 as unknown as string)).rejects.toMatchObject({
+      code: 'UPLOAD_VALIDATION_FAILED',
+    });
     expect(destroySpy).not.toHaveBeenCalled();
   });
 
@@ -254,6 +335,14 @@ describe('buildImageUrl', () => {
     // The URL is a public delivery path: no credential ever appears in it.
     expect(url).not.toContain(env.CLOUDINARY_API_KEY);
     expect(url).not.toContain(env.CLOUDINARY_API_SECRET);
+  });
+
+  it('is a pure function of its arguments', () => {
+    const first = buildImageUrl('shops/shop-1/mug-1', { width: 400 });
+    const second = buildImageUrl('shops/shop-1/mug-1', { width: 400 });
+
+    expect(first).toBe(second);
+    expect(first.endsWith('/shops/shop-1/mug-1')).toBe(true);
   });
 
   it.each([
