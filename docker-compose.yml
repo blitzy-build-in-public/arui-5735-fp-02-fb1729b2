@@ -1,0 +1,38 @@
+# PostgreSQL 16 for local development and integration tests.
+#
+# Host port 5433 is deliberately non-default so this stack never collides with a
+# PostgreSQL already listening on 5432. DATABASE_URL and TEST_DATABASE_URL in
+# .env.example, and the README, must quote the same host port:
+#   postgresql://marketplace:marketplace@localhost:5433/marketplace?schema=public&connection_limit=1
+#
+# The credentials below are local-only development values, not secrets, and must
+# never be reused for a real deployment.
+#
+# The integration tests truncate between tests, so one database serves both them
+# and the application. To isolate test data, create a second database in the
+# running server instead of adding an init script here:
+#   createdb -h localhost -p 5433 -U marketplace marketplace_test
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: marketplace-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: marketplace
+      POSTGRES_PASSWORD: marketplace
+      POSTGRES_DB: marketplace
+    ports:
+      # non-default host port; DATABASE_URL and TEST_DATABASE_URL must use 5433
+      - "5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # The app and `prisma migrate deploy` wait on this so neither races start-up.
+      test: ["CMD-SHELL", "pg_isready -U marketplace -d marketplace"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:
