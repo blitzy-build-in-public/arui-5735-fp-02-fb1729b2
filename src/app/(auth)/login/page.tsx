@@ -27,22 +27,49 @@ export type LoginPageProps = {
   searchParams: { callbackUrl?: string | string[] };
 };
 
+// ASCII control characters: C0 (U+0000–U+001F) and DEL (U+007F). The URL parser deletes every
+// tab, line feed and carriage return before it parses, so a value carrying one means a different
+// URL to `new URL` than it does to any text test of the string itself.
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+
+// Stand-in origin a candidate is resolved against. It is only a yardstick: a value that starts
+// with a single slash resolves as a path on whatever origin is the base, so one that stays on
+// this origin stays on the real request origin too, and one that names another origin leaves
+// this origin as well.
+const CALLBACK_URL_BASE = 'http://callback-url.invalid';
+
 /**
  * Accepts a `callbackUrl` only when it is a same-origin absolute path, so the navigation
  * `LoginForm` performs after a successful sign-in can never be aimed at another origin.
  *
  * Rejects protocol-relative targets (`//evil.example`), anything carrying a scheme
- * (`https://…`, `javascript:…`, `data:…`) and backslash paths (`/\evil.example`, which browsers
- * normalise to `//evil.example`). A relative word with no leading slash (`account/orders`) fails
- * too, because it resolves against whatever path the visitor happens to be on.
+ * (`https://…`, `javascript:…`, `data:…`), backslash paths (`/\evil.example`, which browsers
+ * normalise to `//evil.example`) and any value carrying a control character. That last test is
+ * not redundant with the textual ones: the URL parser strips a tab, line feed or carriage return,
+ * so `/\t/evil.example` passes every textual check and still resolves to `http://evil.example/`,
+ * which the app router treats as an external location and hard-navigates to. Resolving the value
+ * with the same parser and comparing the origin is the final verdict, catching whatever the
+ * textual tests could still let through: a value resolving to another origin is refused. A
+ * relative word with no leading slash (`account/orders`) fails too, because it resolves against
+ * whatever path the visitor happens to be on.
  */
 function isSafeCallbackUrl(value: string): boolean {
-  return (
-    value.startsWith('/') &&
-    !value.startsWith('//') &&
-    !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value) &&
-    !value.includes('\\')
-  );
+  if (
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.includes('\\') ||
+    CONTROL_CHARACTERS.test(value) ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)
+  ) {
+    return false;
+  }
+
+  try {
+    return new URL(value, CALLBACK_URL_BASE).origin === CALLBACK_URL_BASE;
+  } catch {
+    // `new URL` throws only for a value it cannot parse at all, which is no destination to trust.
+    return false;
+  }
 }
 
 /**
