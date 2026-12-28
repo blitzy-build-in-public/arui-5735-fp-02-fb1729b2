@@ -14,7 +14,7 @@
     </pattern>
   </defs>
 
-  <rect x="0" y="0" width="1000" height="1000" fill="#f1f0ff"/>
+  <rect x="0" y="0" width="1000" height="1000" fill="#e7e2dc"/>
 
   <!-- Outer cloth tile, then the white label panel that carries the weave. -->
   <rect x="120" y="120" width="760" height="760" rx="56" ry="56" fill="#e4e2ff"/>

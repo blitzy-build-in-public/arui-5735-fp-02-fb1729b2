@@ -15,8 +15,8 @@
     </linearGradient>
   </defs>
 
-  <!-- Full-bleed brand-100 field, with a brand-50 halo that holds the stack at the centre. -->
-  <rect x="0" y="0" width="1000" height="1000" fill="#e4e2ff"/>
+  <!-- Full-bleed warning-100 field, with a brand-50 halo that holds the stack at the centre. -->
+  <rect x="0" y="0" width="1000" height="1000" fill="#fef3c7"/>
   <ellipse cx="500" cy="500" rx="390" ry="390" fill="#f1f0ff" opacity="0.7"/>
 
   <!-- Contact shadow beneath the lowest fold. -->

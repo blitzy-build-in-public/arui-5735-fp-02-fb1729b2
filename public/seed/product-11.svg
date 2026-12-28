@@ -3,9 +3,9 @@
 
   Every fill and stroke below is a theme colour from src/app/globals.css, written as hex
   because a standalone SVG asset cannot read a CSS custom property. Converted from the RGB
-  channels that file declares: brand-50 #f1f0ff, brand-100 #e4e2ff, brand-200 #cac5fe,
-  brand-300 #a8a0fc, brand-400 #8779f8, brand-500 #6b57f0, brand-700 #4630c4,
-  brand-800 #3a2a9e, surface-raised #ffffff. A change to one of those channels has to be
+  channels that file declares: brand-100 #e4e2ff, brand-200 #cac5fe, brand-300 #a8a0fc,
+  brand-400 #8779f8, brand-500 #6b57f0, brand-700 #4630c4, brand-800 #3a2a9e,
+  surface-raised #ffffff, warning-50 #fffbeb. A change to one of those channels has to be
   repeated in these values.
 
   Product cards and the gallery render this through next/image with object-cover, which
@@ -19,8 +19,8 @@
     </clipPath>
   </defs>
 
-  <!-- Full-bleed brand-50 field, with a brand-100 disc holding the motif. -->
-  <rect width="1000" height="1000" fill="#f1f0ff" />
+  <!-- Full-bleed warning-50 field, with a brand-100 disc holding the motif. -->
+  <rect width="1000" height="1000" fill="#fffbeb" />
   <circle cx="500" cy="500" r="372" fill="#e4e2ff" />
 
   <!-- Depth comes from a low-opacity brand-800 shape rather than a post-processing effect. -->

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000">
-  <rect width="1000" height="1000" fill="#e4e2ff"/>
+  <rect width="1000" height="1000" fill="#dbeafe"/>
 
   <!-- Three offset stacked sheets: the back and middle peek at the top-right corner. -->
   <rect x="270" y="178" width="520" height="580" rx="20" fill="#ffffff" stroke="#a8a0fc" stroke-width="14"/>

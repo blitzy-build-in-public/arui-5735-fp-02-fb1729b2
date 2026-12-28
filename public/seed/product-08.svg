@@ -12,7 +12,7 @@
     band a 16:9 crop keeps: product-gallery renders the first photo with object-cover in an
     aspect-video box, which discards everything above y=219 and below y=781 of this square.
   -->
-  <rect width="1000" height="1000" fill="#f1f0ff"/>
+  <rect width="1000" height="1000" fill="#dcfce7"/>
   <circle cx="500" cy="500" r="390" fill="url(#p08-disc)"/>
   <circle cx="500" cy="500" r="390" fill="none" stroke="#cac5fe" stroke-width="16"/>
 
