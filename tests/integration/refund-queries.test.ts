@@ -8,6 +8,12 @@
 // here, an order with no recorded payment is refused before any Stripe call, and the rows the
 // caller's transaction owns are untouched on both the accepted and the refused path.
 //
+// The refundability guards are asserted against the same database: a shop order, parent order or
+// order status that cannot take the refund, and a persisted `Refund` row that already covers the
+// shop order or overshoots the order total, are each refused as a `PaymentError` before any
+// `refunds.create` call, so an already-refunded shop order cannot be refunded again under a
+// second dispute id.
+//
 // Stripe itself is never reached: each case injects the hand-written `FakeStripeClient` as the
 // `StripeClient` port these functions accept, so the exact request, its idempotency key, the
 // replayed answer for a repeated dispute and an armed refusal are all observable with no
@@ -29,7 +35,12 @@ import { refundOrderForStockConflict, refundShopOrder } from '@/server/payments/
 
 import { testDb } from '../support/db';
 import { FakeStripeClient, FakeStripeError } from '../support/fake-stripe';
-import { createDispute, createOrder, createShopOrder } from '../support/factories';
+import {
+  createDispute,
+  createOrder,
+  createRefund,
+  createShopOrder,
+} from '../support/factories';
 
 /** A token unique to this process and call, usable inside any unique column. */
 const uniqueToken = (prefix: string): string => `${prefix}-${randomUUID()}`;
@@ -262,6 +273,220 @@ describe('refundShopOrder', () => {
     });
     expect(untouchedShopOrder.status).toBe('PENDING');
   });
+
+  // PENDING is the status the first case above already refunds; these are the other two the
+  // plan's lifecycle lets transition to REFUNDED.
+  it.each(['SHIPPED', 'DELIVERED'] as const)(
+    'refunds a %s shop order',
+    async (status) => {
+      const client = new FakeStripeClient();
+      const order = await createOrderWithIntent(client, 3000);
+      const shopOrder = await createShopOrder({ orderId: order.id, status });
+
+      const refundId = await refundShopOrder(shopOrder.id, {
+        disputeId: uniqueToken('dispute'),
+        stripeClient: client,
+      });
+
+      expect(client.last('refunds.create')?.args).toEqual([
+        { payment_intent: order.stripePaymentIntentId, amount: 3000 },
+      ]);
+      expect(client.results<{ id: string }>('refunds.create')[0]?.id).toBe(refundId);
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      status: 'REFUNDED' as const,
+      refusal: (shopOrderId: string) => `Shop order ${shopOrderId} has already been refunded.`,
+    },
+    {
+      status: 'CANCELLED' as const,
+      refusal: (shopOrderId: string) =>
+        `Shop order ${shopOrderId} was cancelled and cannot be refunded.`,
+    },
+  ])(
+    'refuses a $status shop order without calling Stripe',
+    async ({ status, refusal }) => {
+      const client = new FakeStripeClient();
+      const order = await createOrderWithIntent(client, 3000);
+      const shopOrder = await createShopOrder({ orderId: order.id, status });
+
+      await expectPaymentFailure(
+        () =>
+          refundShopOrder(shopOrder.id, { disputeId: uniqueToken('dispute'), stripeClient: client }),
+        refusal(shopOrder.id),
+      );
+
+      expect(client.calls).toEqual([]);
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      status: 'AWAITING_PAYMENT' as const,
+      refusal: (orderId: string, shopOrderId: string) =>
+        `Shop order ${shopOrderId} cannot be refunded because order ${orderId} has not been paid.`,
+    },
+    {
+      status: 'CANCELLED' as const,
+      refusal: (orderId: string, shopOrderId: string) =>
+        `Shop order ${shopOrderId} cannot be refunded because order ${orderId} was cancelled.`,
+    },
+    {
+      status: 'REFUNDED' as const,
+      refusal: (orderId: string, shopOrderId: string) =>
+        `Shop order ${shopOrderId} cannot be refunded because order ${orderId} has already been refunded.`,
+    },
+  ])(
+    'refuses when the parent order is $status, without calling Stripe',
+    async ({ status, refusal }) => {
+      const client = new FakeStripeClient();
+      const order = await createOrderWithIntent(client, 3000, { status });
+      const shopOrder = await createShopOrder({ orderId: order.id });
+
+      await expectPaymentFailure(
+        () =>
+          refundShopOrder(shopOrder.id, { disputeId: uniqueToken('dispute'), stripeClient: client }),
+        refusal(order.id, shopOrder.id),
+      );
+
+      expect(client.calls).toEqual([]);
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses a PENDING shop order that already has a recorded refund', async () => {
+    const client = new FakeStripeClient();
+    const order = await createOrderWithIntent(client, 6900, {
+      subtotalCents: 6000,
+      shippingCents: 900,
+      totalCents: 6900,
+    });
+    const shopOrder = await createShopOrder({
+      orderId: order.id,
+      subtotalCents: 2400,
+      shippingCents: 400,
+      platformFeeCents: 360,
+      transferAmountCents: 2440,
+    });
+    // The Refund row alone stops the second refund while the shop order still reads PENDING:
+    // 2800 + 2800 stays inside the 6900 order total, so only the shop-order guard can refuse.
+    await createRefund({ orderId: order.id, shopOrderId: shopOrder.id, amountCents: 2800 });
+
+    await expectPaymentFailure(
+      () =>
+        refundShopOrder(shopOrder.id, { disputeId: uniqueToken('dispute'), stripeClient: client }),
+      `Shop order ${shopOrder.id} already has a recorded refund, so nothing is left to refund.`,
+    );
+
+    expect(client.calls).toEqual([]);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('refuses a refund that would take the order past the total charged', async () => {
+    const client = new FakeStripeClient();
+    const order = await createOrderWithIntent(client, 6900, {
+      subtotalCents: 6000,
+      shippingCents: 900,
+      totalCents: 6900,
+      status: 'PARTIALLY_REFUNDED',
+    });
+    const shopOrder = await createShopOrder({
+      orderId: order.id,
+      subtotalCents: 2400,
+      shippingCents: 400,
+      platformFeeCents: 360,
+      transferAmountCents: 2440,
+    });
+    // An order-level refund of 5000 cents is already recorded, so this shop order's 2800 would
+    // bring the order's refunds to 7800 against the 6900 it was charged for.
+    await createRefund({ orderId: order.id, amountCents: 5000 });
+
+    await expectPaymentFailure(
+      () =>
+        refundShopOrder(shopOrder.id, { disputeId: uniqueToken('dispute'), stripeClient: client }),
+      `Shop order ${shopOrder.id} cannot be refunded because earlier refunds plus its own amount exceed the total charged for order ${order.id}.`,
+    );
+
+    expect(client.calls).toEqual([]);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('refunds the last shop order of a partly refunded order when its amount completes the total', async () => {
+    const client = new FakeStripeClient();
+    const order = await createOrderWithIntent(client, 6900, {
+      subtotalCents: 6000,
+      shippingCents: 900,
+      totalCents: 6900,
+      status: 'PARTIALLY_REFUNDED',
+    });
+    const shopOrder = await createShopOrder({
+      orderId: order.id,
+      subtotalCents: 2400,
+      shippingCents: 400,
+      platformFeeCents: 360,
+      transferAmountCents: 2440,
+    });
+    // The order's other shop was refunded in full earlier: 6900 - 2800 = 4100.
+    await createRefund({ orderId: order.id, amountCents: 4100 });
+
+    await refundShopOrder(shopOrder.id, { disputeId: uniqueToken('dispute'), stripeClient: client });
+
+    expect(client.last('refunds.create')?.args).toEqual([
+      { payment_intent: order.stripePaymentIntentId, amount: 2800 },
+    ]);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('refuses a second dispute id on an already-refunded shop order, issuing no second Stripe refund', async () => {
+    const client = new FakeStripeClient();
+    const order = await createOrderWithIntent(client, 3000);
+    const shopOrder = await createShopOrder({ orderId: order.id });
+    const firstDisputeId = uniqueToken('dispute');
+
+    const firstRefundId = await refundShopOrder(shopOrder.id, {
+      disputeId: firstDisputeId,
+      stripeClient: client,
+    });
+    // The resolution transaction that follows the accepted Stripe call: the Refund row carries
+    // the refund id returned above, and the shop order and its order are closed.
+    await createRefund({
+      orderId: order.id,
+      shopOrderId: shopOrder.id,
+      amountCents: 3000,
+      stripeRefundId: firstRefundId,
+    });
+    await testDb.shopOrder.update({
+      where: { id: shopOrder.id },
+      data: { status: 'REFUNDED' },
+    });
+    await testDb.order.update({ where: { id: order.id }, data: { status: 'REFUNDED' } });
+
+    await expectPaymentFailure(
+      () =>
+        refundShopOrder(shopOrder.id, {
+          disputeId: uniqueToken('dispute'),
+          stripeClient: client,
+        }),
+      `Shop order ${shopOrder.id} has already been refunded.`,
+    );
+
+    // One refunds.create for the whole run, under the first dispute's key: the second dispute
+    // id never reached Stripe, so the first refund is still the only one the order holds.
+    const calls = client.find('refunds.create');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.idempotencyKey).toBe(`refund_${firstDisputeId}`);
+    const created = client.results<{ id: string }>('refunds.create');
+    expect(created).toHaveLength(1);
+    expect(created[0]?.id).toBe(firstRefundId);
+    const recorded = await testDb.refund.findMany({ where: { orderId: order.id } });
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]?.stripeRefundId).toBe(firstRefundId);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
 });
 
 describe('refundOrderForStockConflict', () => {
@@ -343,5 +568,67 @@ describe('refundOrderForStockConflict', () => {
       'stripe refund failed',
       { operation: 'refunds.create', orderId: order.id, amountCents: 3000 },
     ]);
+  });
+
+  // The two entry states of the stock-conflict path: the order markOrderPaid rolled its
+  // transaction back to, and the paid order the PAID → REFUNDED transaction reads.
+  it.each(['AWAITING_PAYMENT', 'PAID'] as const)(
+    'refunds an order whose status is %s',
+    async (status) => {
+      const client = new FakeStripeClient();
+      const order = await createOrderWithIntent(client, 3000, { status });
+
+      const refundId = await refundOrderForStockConflict(order.id, client);
+
+      expect(client.last('refunds.create')?.args).toEqual([
+        { payment_intent: order.stripePaymentIntentId, amount: 3000 },
+      ]);
+      expect(client.results<{ id: string }>('refunds.create')[0]?.id).toBe(refundId);
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      status: 'REFUNDED' as const,
+      refusal: (orderId: string) => `Order ${orderId} has already been refunded.`,
+    },
+    {
+      status: 'CANCELLED' as const,
+      refusal: (orderId: string) => `Order ${orderId} was cancelled and cannot be refunded.`,
+    },
+    {
+      status: 'PARTIALLY_REFUNDED' as const,
+      refusal: (orderId: string) =>
+        `Order ${orderId} has already been partially refunded and cannot be refunded in full.`,
+    },
+  ])(
+    'refuses an order whose status is $status without calling Stripe',
+    async ({ status, refusal }) => {
+      const client = new FakeStripeClient();
+      const order = await createOrderWithIntent(client, 3000, { status });
+
+      await expectPaymentFailure(
+        () => refundOrderForStockConflict(order.id, client),
+        refusal(order.id),
+      );
+
+      expect(client.calls).toEqual([]);
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses an order that already has a recorded refund', async () => {
+    const client = new FakeStripeClient();
+    const order = await createOrderWithIntent(client, 3000);
+    await createRefund({ orderId: order.id, amountCents: 3000 });
+
+    await expectPaymentFailure(
+      () => refundOrderForStockConflict(order.id, client),
+      `Order ${order.id} already has a recorded refund, so nothing is left to refund.`,
+    );
+
+    expect(client.calls).toEqual([]);
+    expect(consoleError).not.toHaveBeenCalled();
   });
 });
