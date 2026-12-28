@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" role="img" aria-label="Stacked handmade bowls">
+  <!--
+    Seeded product placeholder: stacked bowls on brand-100.
+    Colours are the concrete hex values of the design tokens declared in src/app/globals.css:
+    brand-100 #e4e2ff, brand-200 #cac5fe, brand-300 #a8a0fc, brand-400 #8779f8,
+    brand-600 #553ce0, brand-800 #3a2a9e. Self-contained asset with no external references.
+    The stack spans y 226-776 so the 16:9 object-cover frame a product card applies to the
+    primary photo still shows every bowl whole.
+  -->
+  <rect width="1000" height="1000" fill="#e4e2ff"/>
+
+  <!-- Ground shadow under the stack. -->
+  <ellipse cx="500" cy="764" rx="264" ry="12" fill="#a8a0fc" opacity="0.55"/>
+
+  <!-- Bottom bowl: largest tier. -->
+  <path d="M 216 606 A 284 148 0 0 0 784 606 Z" fill="#3a2a9e"/>
+  <ellipse cx="500" cy="606" rx="284" ry="50" fill="#a8a0fc"/>
+  <ellipse cx="500" cy="608" rx="233" ry="40" fill="#cac5fe"/>
+  <path d="M 262 656 Q 320 696 380 712" fill="none" stroke="#8779f8" stroke-width="14" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- Middle bowl. -->
+  <path d="M 272 416 A 228 118 0 0 0 728 416 Z" fill="#553ce0"/>
+  <ellipse cx="500" cy="416" rx="228" ry="42" fill="#a8a0fc"/>
+  <ellipse cx="500" cy="418" rx="187" ry="33" fill="#cac5fe"/>
+  <path d="M 312 462 Q 356 490 404 502" fill="none" stroke="#8779f8" stroke-width="14" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- Top bowl: smallest tier. -->
+  <path d="M 328 258 A 172 92 0 0 0 672 258 Z" fill="#3a2a9e"/>
+  <ellipse cx="500" cy="258" rx="172" ry="32" fill="#a8a0fc"/>
+  <ellipse cx="500" cy="260" rx="141" ry="25" fill="#cac5fe"/>
+  <path d="M 356 292 Q 392 314 424 322" fill="none" stroke="#8779f8" stroke-width="14" stroke-linecap="round" opacity="0.55"/>
+</svg>

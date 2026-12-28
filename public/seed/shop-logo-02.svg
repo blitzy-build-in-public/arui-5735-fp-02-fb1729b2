@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Woven-diamond lattice mark for the seeded weaving shop. The hex literals mirror the brand
+       tokens in src/app/globals.css, because an SVG read through <img> cannot resolve CSS custom
+       properties. The strands sit on the 45-degree axis so 16px bars and 28px gaps survive a
+       32px render. -->
+  <circle id="logo02-badge" cx="128" cy="128" r="128" fill="#3a2a9e"/>
+  <g id="logo02-lattice" transform="rotate(45 128 128)" fill="#f1f0ff">
+    <rect x="16" y="120" width="224" height="16"/>
+    <rect x="48" y="76" width="160" height="16"/>
+    <rect x="48" y="164" width="160" height="16"/>
+    <g id="logo02-weft" opacity="0.72">
+      <rect x="120" y="16" width="16" height="224"/>
+      <rect x="76" y="48" width="16" height="160"/>
+      <rect x="164" y="48" width="16" height="160"/>
+    </g>
+  </g>
+</svg>
