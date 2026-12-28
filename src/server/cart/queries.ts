@@ -101,9 +101,11 @@ export type CartView = {
 };
 
 /**
- * The one value every empty result returns: no cart row for the caller, a cleared guest cookie
- * or a cart whose every line has become unresolvable. `cartId` is `null` because the caller may
- * have no `Cart` row at all. Shared rather than rebuilt per call, so treat it as read-only.
+ * The view for a caller with no `Cart` row to read: an unknown or expired guest cookie, a user
+ * who has never added an item, or a visitor with neither a session nor a cookie. `cartId` is
+ * `null` because there is no row. An existing row is never this value — a row with no lines, or
+ * one whose every line has stopped resolving, comes back from `getCartByOwner` as a fresh view
+ * carrying that row's own `cartId`. Shared, not rebuilt per call, so treat it as read-only.
  */
 export const EMPTY_CART: CartView = {
   cartId: null,

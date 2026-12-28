@@ -19,6 +19,12 @@ export default defineConfig({
     // and options.maxThreads must not conflict" unless a minimum is also set, so
     // the floor is pinned here to keep the worker cap passed on the command line.
     minWorkers: 1,
+    // Integration suites share one real PostgreSQL database from TEST_DATABASE_URL and create
+    // and delete their own rows, so two files running at once can change another file's result
+    // set between two queries: a paginated search that compares its page-one `total` with the
+    // rows its later pages served would observe the difference. Files therefore run one at a
+    // time, which also bounds the connections a run opens on a shared PostgreSQL server.
+    fileParallelism: false,
     // Component suites need a DOM; every other suite stays in the node
     // environment, which is what the server modules are built for.
     environmentMatchGlobs: [['tests/components/**', 'jsdom']],
