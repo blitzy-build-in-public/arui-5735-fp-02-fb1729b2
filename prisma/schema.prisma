@@ -146,7 +146,11 @@ model Shop {
   reviews         Review[]
   sellerTransfers SellerTransfer[]
 
-  @@index([locationCountry, locationRegion, locationCity])
+  // Case-insensitive location filters compile to ILIKE, which no btree on the raw column
+  // or on lower() can serve; a trigram GIN index can, so each location column carries one.
+  @@index([locationCity(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([locationRegion(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([locationCountry(ops: raw("gin_trgm_ops"))], type: Gin)
 }
 
 /// Seeded taxonomy. Category is a search filter and has no mutation surface.
@@ -254,7 +258,11 @@ model ShippingRate {
   shop     Shop                  @relation(fields: [shopId], references: [id], onDelete: Cascade)
   products ProductShippingRate[]
 
-  @@unique([shopId, name])
+  // Archiving keeps the row with `isActive` false, so a seller may re-use an archived
+  // rate's name: `id` is the rate's identity and a name is not unique. PostgreSQL indexes no
+  // foreign key on its own, so `shopId` carries its own index for the shop's rate listing and
+  // the Shop cascade.
+  @@index([shopId])
   @@index([speed])
 }
 
