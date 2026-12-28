@@ -62,9 +62,17 @@ describe('ShopHeader', () => {
   it('exposes the rating summary through the star rating text alternative', () => {
     render(<ShopHeader shop={fullShop} rating={{ average: 4.5, count: 12 }} />);
 
-    expect(
-      screen.getByRole('img', { name: 'Rated 4.5 out of 5 from 12 reviews' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Rated 4.5 out of 5' })).toBeInTheDocument();
+    expect(screen.getByText('(12)')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByText('12 reviews').closest('[aria-hidden="true"]')).toBeNull();
+  });
+
+  it('singularises the review count when the shop has one review', () => {
+    render(<ShopHeader shop={fullShop} rating={{ average: 5, count: 1 }} />);
+
+    expect(screen.getByRole('img', { name: 'Rated 5.0 out of 5' })).toBeInTheDocument();
+    expect(screen.getByText('(1)')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByText('1 review').closest('[aria-hidden="true"]')).toBeNull();
   });
 
   it.each(NO_RATING_CASES)('shows "No reviews yet" when $label', ({ rating }) => {
