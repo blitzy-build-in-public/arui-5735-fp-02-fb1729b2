@@ -4,6 +4,13 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 
+// The design tokens: `tailwind.config.ts` wraps every colour token around the
+// `--color-*` custom properties declared in `globals.css`, and Next.js serves a
+// global stylesheet only when the root layout imports it — without this import the
+// theme compiles to nothing and every `--color-*` reference resolves to an
+// undefined value in the browser.
+import './globals.css';
+
 /** Props of the root layout: the matched route's rendered output arrives as `children`. */
 export type RootLayoutProps = {
   children: ReactNode;
