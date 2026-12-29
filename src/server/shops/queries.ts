@@ -1,6 +1,6 @@
 import type { Prisma, ShippingSpeed } from '@prisma/client';
 
-import { shippingSpeedRank } from '@/lib/constants';
+import { MAX_SHIPPING_RATES_PER_SHOP, shippingSpeedRank } from '@/lib/constants';
 import { prisma } from '@/lib/prisma';
 
 /**
@@ -180,6 +180,16 @@ const SHIPPING_RATE_SELECT = {
 } as const satisfies Prisma.ShippingRateSelect;
 
 /**
+ * One row as the rating aggregate returns it: the count-weighted sum is cast to `double precision`
+ * so PostgreSQL hands it back as a number, while the summed integer `ratingCount` arrives as
+ * `bigint` and is narrowed before it can leave this module.
+ */
+type RatingSummaryRow = {
+  weighted_total: number;
+  rating_count: bigint;
+};
+
+/**
  * Reads one shop as the public storefront renders it: its branding and location, the rating
  * summary of its active products and its newest active products up to {@link SHOP_PRODUCTS_LIMIT}.
  *
@@ -198,8 +208,8 @@ export async function getShopBySlug(slug: string): Promise<PublicShop | null> {
 
   // The product reads are scoped by the shop id this lookup resolves, so they follow it; a slug
   // that matches no shop then costs one query rather than three. Once the id is known, the product
-  // list and the rating summary issue together in one round trip.
-  const [productRows, ratingRows] = await Promise.all([
+  // list and the rating aggregate issue together in one round trip.
+  const [productRows, ratingSummaryRows] = await Promise.all([
     prisma.product.findMany({
       // `status: 'ACTIVE'` is a predicate in the query: a draft or archived listing is never
       // fetched and filtered out afterwards.
@@ -208,21 +218,27 @@ export async function getShopBySlug(slug: string): Promise<PublicShop | null> {
       take: SHOP_PRODUCTS_LIMIT,
       select: SHOP_PRODUCT_SELECT,
     }),
-    // The rating summary covers every active product, not just the ones this page lists, so it is
-    // its own read over the same filter rather than a sum over `productRows`.
-    prisma.product.findMany({
-      where: { shopId: shop.id, status: 'ACTIVE' },
-      select: { averageRating: true, ratingCount: true },
-    }),
+    // The rating summary covers every active product, not just the ones this page lists, so the
+    // database aggregates the same filter instead of the page summing the rows it fetched. The
+    // count-weighted sum has no Prisma aggregate expression, so it is raw SQL: the tagged template
+    // binds `shopId` as a parameter and the only literal is the status. Casting `averageRating` to
+    // `numeric` makes the accumulation exact, `SUM` skips a product whose rating is still null
+    // while `SUM("ratingCount")` still counts it, and no product row leaves PostgreSQL.
+    prisma.$queryRaw<RatingSummaryRow[]>`
+      SELECT CAST(COALESCE(SUM(CAST("averageRating" AS numeric) * "ratingCount"), 0) AS double precision)
+               AS weighted_total,
+             CAST(COALESCE(SUM("ratingCount"), 0) AS bigint) AS rating_count
+      FROM "Product"
+      WHERE "shopId" = ${shop.id} AND "status" = 'ACTIVE'
+    `,
   ]);
 
-  let ratingCount = 0;
-  let weightedRatingTotal = 0;
-
-  for (const row of ratingRows) {
-    ratingCount += row.ratingCount;
-    weightedRatingTotal += (row.averageRating ?? 0) * row.ratingCount;
-  }
+  // An aggregate with no `GROUP BY` always returns one row; the fallback keeps the row access
+  // narrowed under `noUncheckedIndexedAccess`. Both sums are narrowed to numbers here, because a
+  // `bigint` cannot cross the Server Component -> Client Component boundary.
+  const ratingSummary = ratingSummaryRows[0] ?? { weighted_total: 0, rating_count: BigInt(0) };
+  const ratingCount = Number(ratingSummary.rating_count);
+  const weightedRatingTotal = Number(ratingSummary.weighted_total);
 
   // The schema has no shop-level rating column: the storefront's summary is the count-weighted
   // mean of its products' ratings, rounded to two decimals, and `null` while nothing is reviewed.
@@ -286,6 +302,12 @@ export async function getShopForOwner(userId: string): Promise<OwnerShop | null>
  * Archived rates are included unless `options.activeOnly` is true. The settings page's rate editor
  * shows an archived rate so the seller can see it is gone, while the product form and the product
  * publish rule may offer only rates a buyer can still choose.
+ *
+ * The read takes at most {@link MAX_SHIPPING_RATES_PER_SHOP} rows — the same ceiling
+ * `upsertShippingRate` enforces on the write side, so a shop's list is bounded at both ends and
+ * the rate editor, the product form and the publish rule all render a bounded list. The `orderBy`
+ * is price then name only, because the SQL enum order of `speed` is not the speed rank the sort
+ * after the read applies.
  */
 export async function listShippingRates(
   shopId: string,
@@ -297,6 +319,10 @@ export async function listShippingRates(
       shopId,
       ...(options?.activeOnly === true ? { isActive: true } : {}),
     },
+    // A deterministic order makes the capped read stable: the write-side ceiling keeps a shop at or
+    // below `take`, so this only decides which rows a shop already past it would return.
+    orderBy: [{ priceCents: 'asc' }, { name: 'asc' }],
+    take: MAX_SHIPPING_RATES_PER_SHOP,
     select: SHIPPING_RATE_SELECT,
   });
 

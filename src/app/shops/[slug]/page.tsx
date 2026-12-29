@@ -1,6 +1,7 @@
 /** Public storefront page for /shops/[slug]: shop identity, location, rating and its ACTIVE products. */
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { cache } from 'react';
 import { ShopHeader } from '@/components/layout/shop-header';
 import { ProductCard } from '@/components/product/product-card';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -8,25 +9,31 @@ import { getShopBySlug } from '@/server/shops/queries';
 
 export const dynamic = 'force-dynamic';
 
-interface ShopPageProps {
+export type ShopPageProps = {
   params: { slug: string };
-}
+};
+
+// `generateMetadata` and the page component resolve the same shop within one request, and a slug
+// that matches no shop must not cost two failed lookups. React's cache memoises the read for the
+// lifetime of that render only; it is not a cross-request data cache, so nothing is shared between
+// visitors.
+const getShopForPage = cache(getShopBySlug);
 
 /** Builds the page title and description from the shop's own branding. */
 export async function generateMetadata({ params }: ShopPageProps): Promise<Metadata> {
-  const shop = await getShopBySlug(params.slug);
+  const shop = await getShopForPage(params.slug);
   return shop ? { title: shop.name, description: shop.about ?? undefined } : { title: 'Shop not found' };
 }
 
 /** Renders the public storefront: the shop's branding panel followed by its published products. */
 export default async function ShopPage({ params }: ShopPageProps): Promise<JSX.Element> {
-  const shop = await getShopBySlug(params.slug);
+  const shop = await getShopForPage(params.slug);
   if (!shop) {
     notFound();
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6">
+    <main className="mx-auto max-w-6xl px-4 py-6">
       <ShopHeader
         shop={{
           name: shop.name,
@@ -74,6 +81,6 @@ export default async function ShopPage({ params }: ShopPageProps): Promise<JSX.E
           />
         )}
       </section>
-    </div>
+    </main>
   );
 }

@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 
+import { MAX_SHIPPING_RATES_PER_SHOP } from '@/lib/constants';
 import { prisma } from '@/lib/prisma';
 import type {
   CreateShopInput,
@@ -38,11 +39,11 @@ export type FieldErrors = Record<string, string[]>;
  * The result of a shop write: `{ ok: true }` for a committed change, or the refusal a form
  * renders — a field error, a form-level sentence, or both when both are meaningful.
  *
- * Every refusal here is returned rather than thrown. These four failures — slug taken, no shop
- * for this caller, no such rate, a rate a published product still offers — are outcomes the
- * seller acts on, so they carry the sentence the page shows instead of an error the boundary
- * would log as a fault. A successful write returns nothing: the pages re-read through
- * `src/server/shops/queries.ts` after revalidation.
+ * Every refusal here is returned rather than thrown. These five failures — slug taken, no shop
+ * for this caller, no such rate, a rate a published product still offers, a shop already at its
+ * shipping-option ceiling — are outcomes the seller acts on, so they carry the sentence the page
+ * shows instead of an error the boundary would log as a fault. A successful write returns nothing:
+ * the pages re-read through `src/server/shops/queries.ts` after revalidation.
  */
 export type ShopWriteResult =
   | { ok: true }
@@ -61,6 +62,9 @@ const SHOP_NOT_FOUND_MESSAGE = 'Shop not found.';
 const SHIPPING_RATE_NOT_FOUND_MESSAGE = 'Shipping option not found.';
 const SHIPPING_RATE_IN_USE_MESSAGE =
   'This shipping option is still offered by a published product. Remove it from that product or archive the product first.';
+// Built from the ceiling constant so the number the seller reads and the number the create branch
+// enforces cannot drift apart.
+const SHIPPING_RATE_LIMIT_MESSAGE = `A shop can list at most ${MAX_SHIPPING_RATES_PER_SHOP} shipping options.`;
 
 // ---------------------------------------------------------------------------
 // Unique-constraint mapping
@@ -241,7 +245,9 @@ export async function updateShopSettings(
  * carries an `id`.
  *
  * `shopId` is the caller's own shop id from the session guard and is never a value read from the
- * request.
+ * request. A shop may hold at most {@link MAX_SHIPPING_RATES_PER_SHOP} rates, archived ones
+ * included; the ceiling is checked on the create branch only, because editing a rate the shop
+ * already owns adds no row.
  */
 export async function upsertShippingRate(
   input: ShippingRateInput,
@@ -273,6 +279,16 @@ export async function upsertShippingRate(
     }
 
     return { ok: true };
+  }
+
+  // The ceiling is a pre-check like the unique pre-checks in `createShop`, but no unique index
+  // backstops it: `ShippingRate` has no per-shop key to collide on, so two submissions that pass
+  // this count together can both insert and carry the shop past the ceiling. Archived rates are
+  // counted too, because `listShippingRates` lists them and the settings page renders that whole
+  // list.
+  const existingRates = await prisma.shippingRate.count({ where: { shopId } });
+  if (existingRates >= MAX_SHIPPING_RATES_PER_SHOP) {
+    return { ok: false, message: SHIPPING_RATE_LIMIT_MESSAGE };
   }
 
   // A new rate is active from creation, which is what makes it selectable on a product. The

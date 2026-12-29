@@ -48,6 +48,9 @@ export const MAX_PRODUCT_VARIANTS = 100;
  */
 export const MAX_PRODUCT_OPTION_NAMES = 3;
 
+/** Maximum number of shipping options one shop may hold, archived options included. */
+export const MAX_SHIPPING_RATES_PER_SHOP = 20;
+
 /**
  * Application cap on one uploaded image, in bytes (8 MB). Cloudinary enforces no per-preset byte
  * cap, so the uploader and the product save action enforce this limit themselves.

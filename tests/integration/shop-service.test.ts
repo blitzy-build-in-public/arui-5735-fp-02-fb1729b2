@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { User } from '@prisma/client';
 
+import { MAX_SHIPPING_RATES_PER_SHOP } from '@/lib/constants';
 import type {
   CreateShopInput,
   ShippingRateInput,
@@ -50,6 +51,8 @@ const SHOP_NOT_FOUND_MESSAGE = 'Shop not found.';
 const SHIPPING_RATE_NOT_FOUND_MESSAGE = 'Shipping option not found.';
 const SHIPPING_RATE_IN_USE_MESSAGE =
   'This shipping option is still offered by a published product. Remove it from that product or archive the product first.';
+// Composed from the ceiling constant, as the module's own sentence is.
+const SHIPPING_RATE_LIMIT_MESSAGE = `A shop can list at most ${MAX_SHIPPING_RATES_PER_SHOP} shipping options.`;
 
 /** A token unique to this process and call, usable inside any unique column. */
 const uniqueToken = (prefix: string): string => `${prefix}-${randomUUID()}`;
@@ -522,6 +525,20 @@ describe('upsertShippingRate', () => {
 
     expect(result).toEqual({ ok: false, message: SHIPPING_RATE_NOT_FOUND_MESSAGE });
     expect(await testDb.shippingRate.count({ where: { shopId: shop.id } })).toBe(0);
+  });
+
+  it('refuses to create a rate once the shop already holds its maximum', async () => {
+    const shop = await createShopRow();
+    for (let index = 0; index < MAX_SHIPPING_RATES_PER_SHOP; index += 1) {
+      await createShippingRate({ shopId: shop.id, name: `Shipping Option ${index + 1}` });
+    }
+
+    const result = await upsertShippingRate(rateInput({ name: 'One Option Too Many' }), shop.id);
+
+    expect(result).toEqual({ ok: false, message: SHIPPING_RATE_LIMIT_MESSAGE });
+    expect(await testDb.shippingRate.count({ where: { shopId: shop.id } })).toBe(
+      MAX_SHIPPING_RATES_PER_SHOP,
+    );
   });
 });
 
