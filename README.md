@@ -296,6 +296,16 @@ The workflow builds and tests; it does not deploy.
 - **No scheduler reaps orphaned Cloudinary assets.** An upload whose product save then fails leaves
   an orphan asset behind.
 - **No subscriptions, memberships, auctions, offers or bulk CSV import.**
+- **A 404 raised by `notFound()` from a matched route has an empty server-rendered body.** Under Next.js
+  14.2.35, a page that calls `notFound()` — the storefront at `/shops/[slug]` for an unknown shop address,
+  for instance — is answered with status 404 carrying Next's own `<html id="__next_error__">` document, whose
+  `<body>` holds only the RSC payload, so the site header and the application's 404 page appear once
+  JavaScript hydrates, and a development server additionally logs a missing parallel-route default. That
+  document is framework error recovery rather than page code: `notFound()` is raised where React runs no
+  error boundary on the server, so the throw reaches the handler that seeds it. The HTTP status is still
+  404, and a URL that matches no route (`/no-such-page-xyz`) server-renders the full document — header, 404
+  page and its `<main>` landmark — so the 404 page itself is never the problem. Upstream:
+  vercel/next.js#62228, #99287, #99793 and #100596, with no fix released.
 
 Several third-party behaviours cannot be proven unattended: live Stripe behaviour (Apple Pay and
 Google Pay buttons, 3-D Secure challenges, Connect onboarding, transfers, reversals and webhook

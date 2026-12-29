@@ -16,18 +16,18 @@ export const metadata: Metadata = {
  * `notFound()` because the requested product or shop does not resolve.
  *
  * A Server Component with no props and no data access: a missing page needs no query, only the
- * message and two ways forward. `EmptyState` renders its title as a paragraph, so the heading is a
- * visually hidden `<h1>` that keeps one top-level heading on the document without repeating the
- * message on screen. The search form sits below the block so a visitor who mistyped a slug can
- * search the catalogue straight away, and both actions are links styled by `Button`, so they stay
+ * message and two ways forward. `EmptyState` renders its title at `headingLevel={1}`, so the one
+ * visible "Page not found" line is also the document's only top-level heading and the message is
+ * announced once. The search form sits below the block so a visitor who mistyped a slug can search
+ * the catalogue straight away, and both actions are links styled by `Button`, so they stay
  * keyboard-operable and carry the shared focus ring.
  */
 export default function NotFound(): ReactElement {
   return (
     <main className="mx-auto flex w-full max-w-xl flex-col gap-6 px-4 py-16">
-      <h1 className="sr-only">Page not found</h1>
       <EmptyState
         title="Page not found"
+        headingLevel={1}
         description="The page you were looking for has moved or never existed."
         action={
           <div className="flex flex-wrap justify-center gap-2">

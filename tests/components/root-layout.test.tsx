@@ -140,6 +140,11 @@ describe('RootLayout', () => {
     const route = requireOne<HTMLElement>(shell, '#route-output');
     const footer = requireOne<HTMLElement>(shell, 'footer');
 
+    // The body is a flex column and no page's `<main>` grows, so the footer's `mt-auto` is what
+    // absorbs the column's free space and keeps a short page's footer at the bottom of the viewport
+    // rather than stopping mid-document with blank space beneath it.
+    expect(footer.classList.contains('mt-auto')).toBe(true);
+
     requireOne(shell, 'footer nav[aria-label="Footer"]');
     expect(header.compareDocumentPosition(route) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(route.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

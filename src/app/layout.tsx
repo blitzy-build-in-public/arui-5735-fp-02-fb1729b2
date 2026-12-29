@@ -81,7 +81,10 @@ export default async function RootLayout({ children }: RootLayoutProps): Promise
         <SessionProvider session={session}>
           <SiteHeader cartCount={cart.itemCount} hasShop={hasShop} />
           {children}
-          <SiteFooter />
+          {/* The body is a flex column and this footer is its last child, so `mt-auto` hands the
+              column's free space to the footer's top margin: a short page's footer sits at the
+              bottom of the viewport instead of stopping mid-document with blank space beneath it. */}
+          <SiteFooter className="mt-auto" />
         </SessionProvider>
       </body>
     </html>
