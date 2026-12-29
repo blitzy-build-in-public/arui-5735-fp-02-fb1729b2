@@ -58,6 +58,18 @@ import {
   updateShopSettingsSchema,
 } from '@/lib/validations/shop';
 
+// Namespace imports of the eight validation modules so a case can enumerate every zod schema they
+// export through one door: a schema added to any of them and left unclassified fails the PCI
+// completeness case below.
+import * as adminValidations from '@/lib/validations/admin';
+import * as authValidations from '@/lib/validations/auth';
+import * as cartValidations from '@/lib/validations/cart';
+import * as checkoutValidations from '@/lib/validations/checkout';
+import * as productValidations from '@/lib/validations/product';
+import * as reviewValidations from '@/lib/validations/review';
+import * as searchValidations from '@/lib/validations/search';
+import * as shopValidations from '@/lib/validations/shop';
+
 vi.mock('next/headers', () => ({ cookies: vi.fn() }));
 
 /** Parses `input` with `schema`, asserts it is rejected, and returns the issues. */
@@ -452,6 +464,17 @@ describe('PCI DSS: no schema accepts card-shaped data', () => {
     shippingRateIds: ['rate-1'],
   };
 
+  const checkoutBase = {
+    checkoutKey: '3f2504e0-4f89-41d3-9a0c-0305e82c3301',
+    shipToName: 'Ada Lovelace',
+    shipToLine1: '123 Market Street',
+    shipToCity: 'Portland',
+    shipToRegion: 'Oregon',
+    shipToPostalCode: '97201',
+    shipToCountry: 'United States',
+    shippingRateByShop: { 'shop-1': 'rate-1' },
+  };
+
   const contracts: Array<[string, z.ZodTypeAny, Record<string, unknown>]> = [
     ['registerSchema', registerSchema, { email: 'buyer@example.com', name: 'Buyer', password: 'Password123!' }],
     ['loginSchema', loginSchema, { email: 'buyer@example.com', password: 'Password123!' }],
@@ -471,20 +494,7 @@ describe('PCI DSS: no schema accepts card-shaped data', () => {
     ['addToCartSchema', addToCartSchema, { variantId: 'variant-1', quantity: 1 }],
     ['setCartItemQuantitySchema', setCartItemQuantitySchema, { variantId: 'variant-1', quantity: 2 }],
     ['removeCartItemSchema', removeCartItemSchema, { variantId: 'variant-1' }],
-    [
-      'checkoutSchema',
-      checkoutSchema,
-      {
-        checkoutKey: '3f2504e0-4f89-41d3-9a0c-0305e82c3301',
-        shipToName: 'Ada Lovelace',
-        shipToLine1: '123 Market Street',
-        shipToCity: 'Portland',
-        shipToRegion: 'Oregon',
-        shipToPostalCode: '97201',
-        shipToCountry: 'United States',
-        shippingRateByShop: { 'shop-1': 'rate-1' },
-      },
-    ],
+    ['checkoutSchema', checkoutSchema, checkoutBase],
     ['confirmPaymentSchema', confirmPaymentSchema, { orderId: 'order-1' }],
     ['shopOrderIdSchema', shopOrderIdSchema, { shopOrderId: 'shop-order-1' }],
     [
@@ -561,7 +571,7 @@ describe('PCI DSS: no schema accepts card-shaped data', () => {
     },
   );
 
-  it('accepts no card-shaped key in any exported validation schema (R9)', () => {
+  it('accepts no card-shaped key in any exported object contract (R9)', () => {
     // One plainly named assertion of the PCI DSS invariant the whole block defends: every
     // contract rejects a card-shaped key and names that key, so a schema that quietly added
     // `cardNumber: z.string()` would fail here first.
@@ -575,6 +585,85 @@ describe('PCI DSS: no schema accepts card-shaped data', () => {
           `${name} reports ${key}`,
         ).toContain(key);
       }
+    }
+  });
+
+  // `shippingRateByShop` is exported but cannot join the `contracts` list: it is an open record
+  // whose keys are shop ids supplied as data, not declared field names, so a card-shaped key
+  // handed to it is one more shop id rather than a field it accepts — the record declares no
+  // card-shaped field because it declares no field names at all. The refusal of card-shaped data
+  // therefore happens at the strict `checkoutSchema` around the map, which the `contracts` loop
+  // above already exercises, and the record's own shape is pinned to shop id -> rate id here.
+  it('shippingRateByShop is a record of non-empty shop ids to non-empty rate ids', () => {
+    const innerSchema: z.ZodTypeAny =
+      shippingRateByShop instanceof z.ZodEffects ? shippingRateByShop.innerType() : shippingRateByShop;
+
+    expect(innerSchema).toBeInstanceOf(z.ZodRecord);
+    const recordSchema = innerSchema as z.ZodRecord<z.ZodString, z.ZodString>;
+    expect(recordSchema.keySchema).toBeInstanceOf(z.ZodString);
+    expect(recordSchema.valueSchema).toBeInstanceOf(z.ZodString);
+    // Both sides are opaque identifiers rather than named fields, and neither admits the empty
+    // string: a card-shaped key is one more shop id the map never reads as card data.
+    expect(recordSchema.keySchema.safeParse('').success).toBe(false);
+    expect(recordSchema.valueSchema.safeParse('').success).toBe(false);
+    expect(shippingRateByShop.safeParse({ 'shop-1': 'rate-1', 'shop-2': 'rate-2' }).success).toBe(true);
+  });
+
+  it('classifies every zod schema the eight validation modules export, with no stale entry (R9)', () => {
+    // The group above proves the invariant per schema, so it is only as complete as its lists.
+    // Enumerating the modules removes the reliance on those lists staying current: a schema added
+    // to any of the eight modules and left unclassified shows up as an unclassified export, and a
+    // classified name a module no longer exports shows up as a stale entry.
+    const modules: Array<[string, Record<string, unknown>]> = [
+      ['admin', adminValidations],
+      ['auth', authValidations],
+      ['cart', cartValidations],
+      ['checkout', checkoutValidations],
+      ['product', productValidations],
+      ['review', reviewValidations],
+      ['search', searchValidations],
+      ['shop', shopValidations],
+    ];
+
+    const exported: Array<[string, string, z.ZodTypeAny]> = [];
+    for (const [moduleName, moduleExports] of modules) {
+      for (const [exportName, value] of Object.entries(moduleExports)) {
+        if (value instanceof z.ZodType) {
+          exported.push([moduleName, exportName, value]);
+        }
+      }
+    }
+    // Two modules exporting one schema name would let the name-keyed comparison below account for
+    // both with one classification, so the names must be unique across the eight modules.
+    expect(new Set(exported.map(([, name]) => name)).size, 'schema names are unique across modules').toBe(
+      exported.length,
+    );
+    const exportedByName = new Map(exported.map(([, name, schema]) => [name, schema]));
+    // `SEARCH_SORTS` and `parseSearchParams` are the two non-schema runtime exports; the
+    // `instanceof` filter above leaves them out, so the enumeration holds schemas only.
+    expect(exportedByName.has('SEARCH_SORTS')).toBe(false);
+    expect(exportedByName.has('parseSearchParams')).toBe(false);
+
+    const classified = new Map<string, z.ZodTypeAny>([
+      ['shippingRateByShop', shippingRateByShop],
+      ['emailSchema', emailSchema],
+      ['passwordSchema', passwordSchema],
+      ['slugSchema', slugSchema],
+      ['priceCentsSchema', priceCentsSchema],
+      ['checkoutKeySchema', checkoutKeySchema],
+    ]);
+    for (const [name, schema] of contracts) {
+      classified.set(name, schema);
+    }
+
+    // Every exported schema has exactly one classification, and every classification names an
+    // export that still exists.
+    expect([...exportedByName.keys()].filter((name) => !classified.has(name))).toEqual([]);
+    expect([...classified.keys()].filter((name) => !exportedByName.has(name))).toEqual([]);
+    // Identity rather than name: a classification paired with a different schema object would
+    // describe a schema no module exports.
+    for (const [name, schema] of classified) {
+      expect(exportedByName.get(name), `${name} is the exported schema`).toBe(schema);
     }
   });
 
