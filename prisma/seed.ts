@@ -951,7 +951,7 @@ async function seedCatalogue(
     for (const shippingRateId of rateIds) {
       await tx.productShippingRate.upsert({
         where: { productId_shippingRateId: { productId: saved.id, shippingRateId } },
-        create: { productId: saved.id, shippingRateId, createdAt: publishedAt },
+        create: { productId: saved.id, shippingRateId, shopId, createdAt: publishedAt },
         update: {},
       });
     }

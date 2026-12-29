@@ -195,6 +195,25 @@ describe('listUsers', () => {
     expect(byName.items.map((item) => item.id)).toEqual([nameMatch.id]);
   });
 
+  it('is backed by the pg_trgm GIN indexes on User.email and User.name', async () => {
+    const indexes = await testDb.$queryRaw<{ indexname: string; indexdef: string }[]>`
+      SELECT indexname, indexdef
+      FROM pg_indexes
+      WHERE schemaname = current_schema() AND tablename = 'User'
+    `;
+    const definitions = Object.fromEntries(
+      indexes.map((index) => [index.indexname, index.indexdef]),
+    );
+
+    // The search above compiles to an ILIKE with a leading wildcard, which no btree can serve;
+    // without these two indexes every search and its count scans the whole table. The
+    // definitions are pinned rather than merely counted, so a btree on the same column fails.
+    expect(definitions).toMatchObject({
+      User_email_idx: expect.stringMatching(/USING gin \(email gin_trgm_ops\)/i),
+      User_name_idx: expect.stringMatching(/USING gin \(name gin_trgm_ops\)/i),
+    });
+  });
+
   it('narrows nothing when the search is absent or blank', async () => {
     const before = await testDb.user.count();
     const added = await createUser();

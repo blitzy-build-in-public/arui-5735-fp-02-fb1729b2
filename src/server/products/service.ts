@@ -535,7 +535,11 @@ export async function saveProduct(
       await tx.productShippingRate.deleteMany({ where: { productId } });
       if (shippingRateIds.length > 0) {
         await tx.productShippingRate.createMany({
-          data: shippingRateIds.map((shippingRateId) => ({ productId, shippingRateId })),
+          data: shippingRateIds.map((shippingRateId) => ({
+            productId,
+            shippingRateId,
+            shopId,
+          })),
         });
       }
 

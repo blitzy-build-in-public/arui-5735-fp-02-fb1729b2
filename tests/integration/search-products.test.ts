@@ -648,6 +648,40 @@ describe('filters applied alone', () => {
   });
 });
 
+describe('shipping-rate shop scope', () => {
+  it('refuses a link to another shop’s rate and accepts the product’s own', async () => {
+    const shop = await createSearchShop();
+    const otherShop = await createSearchShop();
+    const category = await createSearchCategory();
+    const product = await createSearchProduct(shop.id, category.id);
+    const ownRate = await createShippingRate({ shopId: shop.id, speed: 'STANDARD' });
+    const foreignRate = await createShippingRate({ shopId: otherShop.id, speed: 'PRIORITY' });
+
+    // The speed filter above reads a linked rate's `isActive` and `speed` without scoping the
+    // rate to the product's shop, so the database is what has to refuse a link that would let a
+    // product match a speed its own shop never offered: the link's `shopId` carries the
+    // product's shop, and the composite foreign keys require the rate to belong to it.
+    const thrown: unknown = await testDb.productShippingRate
+      .create({
+        data: { productId: product.id, shippingRateId: foreignRate.id, shopId: shop.id },
+      })
+      .then(
+        () => null,
+        (reason: unknown) => reason,
+      );
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as { code?: unknown }).code).toBe('P2003');
+    expect(await testDb.productShippingRate.count({ where: { productId: product.id } })).toBe(0);
+
+    // The same link to a rate of the product's own shop is accepted and carries that shop.
+    const link = await createProductShippingRate({
+      productId: product.id,
+      shippingRateId: ownRate.id,
+    });
+    expect(link.shopId).toBe(shop.id);
+  });
+});
+
 describe('filters combined', () => {
   it('composes the term with every filter into one query', async () => {
     const termToken = unique('combo');

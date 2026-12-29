@@ -142,6 +142,9 @@ function buildSearchWhere(params: SearchParams): Prisma.ProductWhereInput {
 
   // "At or faster than the requested speed": STANDARD matches every speed, EXPRESS matches
   // EXPRESS and PRIORITY, PRIORITY matches PRIORITY only. An archived rate satisfies nothing.
+  // No shop scope is needed on the rate: `ProductShippingRate`'s composite foreign keys to
+  // `Product(id, shopId)` and `ShippingRate(id, shopId)` make a linked rate necessarily one of
+  // the product's own shop's, so `isActive` and `speed` describe what that shop offers.
   const requestedSpeed = params.shippingSpeed;
   if (requestedSpeed !== undefined) {
     const allowedSpeeds = SHIPPING_SPEEDS.filter(

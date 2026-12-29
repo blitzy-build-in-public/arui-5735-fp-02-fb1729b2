@@ -330,6 +330,8 @@ export async function createShippingRate(
 /**
  * Opts a `Product` into one of its shop's `ShippingRate` rows. Auto-creates the product and a
  * rate belonging to that product's own shop unless `productId`/`shippingRateId` are supplied.
+ * The link carries the product's own `shopId`, so a caller that attaches another shop's rate is
+ * refused by the composite foreign keys on `ProductShippingRate`.
  */
 export async function createProductShippingRate(
   overrides: Partial<Prisma.ProductShippingRateUncheckedCreateInput> = {},
@@ -344,6 +346,7 @@ export async function createProductShippingRate(
     data: {
       productId: product.id,
       shippingRateId,
+      shopId: product.shopId,
       ...overrides,
     },
   });

@@ -114,6 +114,11 @@ model User {
   shopOrderEvents  ShopOrderEvent[]  @relation("ShopOrderEventCreatedBy")
   platformSettings PlatformSetting[] @relation("PlatformSettingUpdatedBy")
 
+  // The admin user list searches `email` and `name` with a case-insensitive `contains`, which
+  // compiles to an ILIKE whose leading wildcard no btree can serve; a trigram GIN index can, so
+  // each searched column carries one.
+  @@index([email(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin)
   @@index([role])
 }
 
@@ -200,6 +205,9 @@ model Product {
   @@index([publishedAt])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin)
   @@index([description(ops: raw("gin_trgm_ops"))], type: Gin)
+  // The referenced key of ProductShippingRate's composite foreign key, which is what ties a
+  // linked shipping rate to this product's own shop.
+  @@unique([id, shopId])
 }
 
 /// A Cloudinary-backed product photo. `publicId` is the asset identifier deletion is gated on.
@@ -264,19 +272,27 @@ model ShippingRate {
   // the Shop cascade.
   @@index([shopId])
   @@index([speed])
+  // The referenced key of ProductShippingRate's composite foreign key, which is what stops one
+  // of another shop's rates being attached to a product.
+  @@unique([id, shopId])
 }
 
-/// Join table: which of a shop's shipping rates a product offers.
+/// Join table: which of a shop's shipping rates a product offers. `shopId` reconciles the two
+/// parents — the composite foreign keys to `Product(id, shopId)` and `ShippingRate(id, shopId)`
+/// make it impossible to attach another shop's rate to a product, so the shop-scoping the write
+/// path enforces is also a database invariant rather than only an application check.
 model ProductShippingRate {
   productId      String
   shippingRateId String
+  shopId         String
   createdAt      DateTime @default(now())
 
-  product      Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
-  shippingRate ShippingRate @relation(fields: [shippingRateId], references: [id], onDelete: Cascade)
+  product      Product      @relation(fields: [productId, shopId], references: [id, shopId], onDelete: Cascade)
+  shippingRate ShippingRate @relation(fields: [shippingRateId, shopId], references: [id, shopId], onDelete: Cascade)
 
   @@id([productId, shippingRateId])
   @@index([shippingRateId])
+  @@index([shopId])
 }
 
 /// One cart per signed-in user and one per guest cookie: the guest cart is keyed by the
