@@ -25,7 +25,7 @@
 // the remaining variables the application's modules expect are present for anything this
 // script loads afterwards.
 
-import { PrismaClient, type Prisma } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { compare, hash } from 'bcryptjs';
 
 // File-relative rather than through the `@/` alias: this script is run by `tsx` outside the
@@ -683,6 +683,10 @@ function requireShopSeed(slug: string): ShopSeed {
  * Fails fast with one line naming the variable: `prisma db seed` loads `.env` into this
  * process, while a bare `tsx prisma/seed.ts` does not, and Prisma's own failure would name
  * neither the missing variable nor how to supply it.
+ *
+ * It has to check before the Prisma client is loaded, because loading `@prisma/client` is
+ * what pulls the nearest `.env` into `process.env`; check any later and it reads a
+ * DATABASE_URL this run was never given and passes on a missing connection string.
  */
 function assertDatabaseUrl(): void {
   const value = process.env.DATABASE_URL;
@@ -1405,13 +1409,21 @@ function printSummary(summary: SeedSummary, adminEmail: string | null): void {
   );
 }
 
-/** The single client this script uses; it connects on the first query inside the transaction. */
-const prisma = new PrismaClient();
+/**
+ * The single client this script uses, built inside `main()` once `assertDatabaseUrl()` has
+ * passed; it connects on the first query inside the transaction. It stays null until then
+ * because loading `@prisma/client` is what loads `.env` into `process.env`.
+ */
+let prisma: PrismaClient | null = null;
 
 /** Closes the pool, reporting a failure rather than leaving an unhandled rejection behind. */
 async function disconnect(): Promise<void> {
+  const client = prisma;
+  if (client === null) {
+    return;
+  }
   try {
-    await prisma.$disconnect();
+    await client.$disconnect();
   } catch (error: unknown) {
     console.error(`Seed disconnect failed: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -1427,6 +1439,13 @@ async function main(): Promise<void> {
   // ADMIN_EMAIL and ADMIN_PASSWORD alone.
   await import('../tests/support/test-env');
 
+  // Loaded only now: evaluating `@prisma/client` loads the nearest `.env` into `process.env`,
+  // so a top-level import would have supplied DATABASE_URL before the guard could see it was
+  // missing.
+  const { PrismaClient } = await import('@prisma/client');
+  const client = new PrismaClient();
+  prisma = client;
+
   // One hash for the three demo accounts, which share a password: bcrypt at cost 10 costs
   // roughly 100 ms per call. The administrator's environment-supplied password is hashed
   // separately, so a published demo hash is never reused for an administrator account.
@@ -1434,7 +1453,7 @@ async function main(): Promise<void> {
   const admin = readAdminCredentials();
   const adminPasswordHash = admin === null ? null : await hash(admin.password, 10);
 
-  const summary = await prisma.$transaction(
+  const summary = await client.$transaction(
     async (tx) => {
       await seedPlatformSetting(tx);
       const categoryIds = await seedCategories(tx);
