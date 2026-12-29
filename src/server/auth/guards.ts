@@ -8,7 +8,7 @@ import type { Role } from '@prisma/client';
 import { getServerSession } from 'next-auth/next';
 import { redirect } from 'next/navigation';
 
-import { OwnershipError } from '@/lib/errors';
+import { AuthenticationError, OwnershipError } from '@/lib/errors';
 import { prisma } from '@/lib/prisma';
 import { authOptions } from '@/server/auth/auth-options';
 
@@ -31,13 +31,14 @@ export type OrderOwnership = AuthUser & { orderId: string };
  * so a deleted or suspended account — or one whose role has changed — is judged on its current
  * state rather than on the claims frozen into its still-valid JWT.
  *
- * Redirects to `/login` when there is no session, the account no longer exists, or the account
- * is suspended. Private to this module: callers go through one of the guards below.
+ * Returns `null` when there is no session, the account no longer exists, or the account is
+ * suspended, so each guard decides what that absence means for its own surface: a page or action
+ * redirects to `/login`, a Route Handler throws. Private to this module.
  */
-async function resolveActiveUser(): Promise<AuthUser> {
+async function findActiveUser(): Promise<AuthUser | null> {
   const session = await getServerSession(authOptions);
   const userId = session?.user?.id;
-  if (!userId) redirect('/login');
+  if (!userId) return null;
 
   // An explicit `select` rather than a whole-row read: the stored password digest never
   // enters the authorization path, and `suspendedAt` is what the next check needs.
@@ -46,9 +47,24 @@ async function resolveActiveUser(): Promise<AuthUser> {
     select: { id: true, email: true, name: true, role: true, suspendedAt: true },
   });
 
-  if (!user || user.suspendedAt !== null) redirect('/login');
+  if (!user || user.suspendedAt !== null) return null;
 
   return { id: user.id, email: user.email, name: user.name, role: user.role };
+}
+
+/**
+ * Resolves the signed-in account from the session cookie and re-reads its row on every call,
+ * so a deleted or suspended account — or one whose role has changed — is judged on its current
+ * state rather than on the claims frozen into its still-valid JWT.
+ *
+ * Redirects to `/login` when there is no session, the account no longer exists, or the account
+ * is suspended. Private to this module: callers go through one of the guards below.
+ */
+async function resolveActiveUser(): Promise<AuthUser> {
+  const user = await findActiveUser();
+  if (!user) redirect('/login');
+
+  return user;
 }
 
 /**
@@ -98,6 +114,30 @@ export async function requireAdmin(): Promise<AuthUser> {
  */
 export async function requireShopOwnership(shopId: string): Promise<SellerSession> {
   const user = await resolveActiveUser();
+
+  // The ownership predicate stays inside the query: a row fetched by id alone and compared
+  // afterwards has already read another owner's shop from the database.
+  const shop = await prisma.shop.findFirst({
+    where: { id: shopId, ownerId: user.id },
+    select: { id: true },
+  });
+  if (!shop) throw new OwnershipError('You do not have access to this shop.');
+
+  return { ...user, shopId: shop.id };
+}
+
+/**
+ * Route-Handler counterpart of {@link requireShopOwnership}: returns the seller session for the
+ * shop the caller owns, and throws instead of redirecting. A Route Handler answers its caller with
+ * an HTTP status — 401 for a request carrying no active session, 403 for a caller that is not that
+ * shop's owner — where `redirect()` would answer with a 307 to `/login`.
+ *
+ * @throws {AuthenticationError} when there is no session, or the account is gone or suspended.
+ * @throws {OwnershipError} when the shop does not exist or belongs to someone else.
+ */
+export async function requireShopOwnershipForRoute(shopId: string): Promise<SellerSession> {
+  const user = await findActiveUser();
+  if (!user) throw new AuthenticationError();
 
   // The ownership predicate stays inside the query: a row fetched by id alone and compared
   // afterwards has already read another owner's shop from the database.

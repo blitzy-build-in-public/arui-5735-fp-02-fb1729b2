@@ -218,7 +218,7 @@ describe('getCartByOwner', () => {
               productSlug: pitcher.slug,
               productStatus: 'ACTIVE',
               title: 'Glazed Stoneware Pitcher',
-              variantLabel: 'Size: m, Color: blue',
+              variantLabel: 'm / blue',
               imageUrl: primaryUrl,
               unitPriceCents: 5400,
               quantity: 2,

@@ -28,17 +28,23 @@ import type {
   ProductShippingRate,
   ProductVariant,
   Refund,
+  Review,
   SellerTransfer,
   ShippingRate,
   Shop,
   ShopOrder,
   ShopOrderEvent,
   User,
+  WebhookEvent,
   WishlistItem,
 } from '@prisma/client';
 import { hashSync } from 'bcryptjs';
 
-import { canonicalOptionKey, type VariantOptionValues } from '@/server/products/variants';
+import {
+  buildVariants,
+  type BuiltVariant,
+  type VariantOptionValues,
+} from '@/server/products/variants';
 
 import { testDb } from './db';
 
@@ -209,11 +215,6 @@ export async function createProductImage(
 const DEFAULT_OPTION_VALUES: Readonly<Record<string, string>> = { size: 'm', color: 'blue' };
 const FALLBACK_OPTION_VALUE = 'default';
 
-/** Uppercases the first character of an option name for its display label. */
-function capitalizeOptionName(name: string): string {
-  return name.length === 0 ? name : `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
-}
-
 /** The option combination a default variant carries for a product's declared option names. */
 function defaultOptionValues(optionNames: readonly string[]): VariantOptionValues {
   const values: VariantOptionValues = {};
@@ -247,20 +248,29 @@ function readOptionValues(
   return Object.keys(values).length > 0 ? values : null;
 }
 
-/** The display label of one variant's options, in the style `Size: m, Color: blue`. */
-function describeOptionValues(values: VariantOptionValues): string {
-  const parts = Object.entries(values).map(
-    ([name, value]) => `${capitalizeOptionName(name)}: ${value}`,
-  );
-  // A product that declares no options still stores a variant, and that label renders in the
-  // cart and in the order snapshot, so it cannot be empty.
-  return parts.length > 0 ? parts.join(', ') : 'Default';
+/**
+ * The single variant `buildVariants` derives for one option combination. The matrix generator
+ * rejects an empty input list, so a one-element input always yields one variant; the check
+ * names that invariant instead of asserting the element exists.
+ */
+function buildSingleVariant(
+  optionNames: readonly string[],
+  options: VariantOptionValues,
+): BuiltVariant {
+  const [built] = buildVariants(optionNames, [{ options, priceCents: 2500, stock: 10 }]);
+  if (built === undefined) {
+    throw new Error(
+      'buildVariants yielded no variant for a one-element input, but it rejects an empty matrix so a single input always produces one',
+    );
+  }
+  return built;
 }
 
 /**
- * Creates a `ProductVariant` whose `optionKey` is `canonicalOptionKey` of its options and its
- * product's declared option names. Auto-creates its `Product` (and so its `Shop`) unless
- * `productId` is supplied.
+ * Creates a `ProductVariant` whose `label` and `optionKey` are the ones `buildVariants` derives
+ * for its options and its product's declared option names, so the row carries exactly what
+ * `saveProduct` stores. Auto-creates its `Product` (and so its `Shop`) unless `productId` is
+ * supplied.
  */
 export async function createProductVariant(
   overrides: Partial<Prisma.ProductVariantUncheckedCreateInput> = {},
@@ -270,10 +280,17 @@ export async function createProductVariant(
     ? await db.product.findUniqueOrThrow({ where: { id: overrides.productId } })
     : await createProduct({}, db);
   const options = readOptionValues(overrides.options) ?? defaultOptionValues(product.optionNames);
+  // A caller pinning both fields is taken at its word: it may be describing a combination the
+  // matrix generator refuses on purpose, such as an option set that does not match the
+  // declared names, and deriving there would throw instead of persisting the shape it asked for.
+  const derived =
+    overrides.label !== undefined && overrides.optionKey !== undefined
+      ? { label: overrides.label, optionKey: overrides.optionKey }
+      : buildSingleVariant(product.optionNames, options);
   return db.productVariant.create({
     data: {
       productId: product.id,
-      label: describeOptionValues(options),
+      label: derived.label,
       priceCents: 2500,
       stock: 10,
       sku: null,
@@ -281,7 +298,7 @@ export async function createProductVariant(
       // Written after the override spread: the stored option combination and the canonical key
       // derived from it must never disagree, and `(productId, optionKey)` is unique.
       options,
-      optionKey: overrides.optionKey ?? canonicalOptionKey(product.optionNames, options),
+      optionKey: overrides.optionKey ?? derived.optionKey,
     },
   });
 }
@@ -507,7 +524,9 @@ export async function createOrderItem(
       productId: null,
       variantId: null,
       titleSnapshot: 'Handmade Item',
-      variantLabelSnapshot: 'Size: m, Color: blue',
+      // The label `buildVariants` derives for the factory's default `{ size: 'm', color: 'blue' }`
+      // variant, so a snapshot taken from a factory purchase matches what checkout stores.
+      variantLabelSnapshot: 'm / blue',
       imageUrlSnapshot: null,
       unitPriceCents,
       quantity,
@@ -615,6 +634,112 @@ export async function createShopOrderEvent(
       type: 'PLACED',
       message: null,
       createdById: null,
+      ...overrides,
+    },
+  });
+}
+
+/**
+ * Creates a `WebhookEvent` ledger row carrying a unique Stripe event id for the event type the
+ * checkout path handles, leaving `processedAt` to its schema default. Auto-creates nothing.
+ */
+export async function createWebhookEvent(
+  overrides: Partial<Prisma.WebhookEventUncheckedCreateInput> = {},
+  db: FactoryDb = testDb,
+): Promise<WebhookEvent> {
+  const n = nextSeq();
+  return db.webhookEvent.create({
+    data: {
+      stripeEventId: `evt_factory_${n}`,
+      type: 'payment_intent.succeeded',
+      // `processedAt` is omitted rather than set: the dedupe row is inserted before the side
+      // effect it guards, so its own insert instant is the processing instant.
+      ...overrides,
+    },
+  });
+}
+
+/** The purchase a review hangs off: the order item reviewed, its product, its shop and buyer. */
+interface ReviewPurchase {
+  orderItemId: string;
+  productId: string;
+  shopId: string;
+  authorId: string;
+}
+
+/**
+ * Resolves the purchase a factory-built review hangs off. The domain accepts a review only
+ * from the buyer of a delivered order item, so an auto-created order chain ends in a
+ * `DELIVERED` shop order whose buyer is the review's author.
+ */
+async function resolveReviewPurchase(
+  overrides: Partial<Prisma.ReviewUncheckedCreateInput>,
+  db: FactoryDb,
+): Promise<ReviewPurchase> {
+  if (overrides.orderItemId !== undefined) {
+    const orderItem = await db.orderItem.findUniqueOrThrow({
+      where: { id: overrides.orderItemId },
+      include: { shopOrder: { include: { order: true } } },
+    });
+    const shopId = orderItem.shopOrder.shopId;
+    // `OrderItem.productId` is a loose reference with no foreign key, so an item can name no
+    // product at all; the review still needs one, and a fresh product in the item's own shop
+    // keeps the three foreign keys inside one seller's catalogue.
+    const productId =
+      overrides.productId ?? orderItem.productId ?? (await createProduct({ shopId }, db)).id;
+    return {
+      orderItemId: orderItem.id,
+      productId,
+      shopId,
+      authorId: orderItem.shopOrder.order.buyerId,
+    };
+  }
+
+  const product = overrides.productId
+    ? await db.product.findUniqueOrThrow({ where: { id: overrides.productId } })
+    : await createProduct({}, db);
+  const order = await createOrder({}, db);
+  // Delivered rather than merely shipped: the domain refuses a review on anything else, and
+  // the order item below hangs off this shop order, so the purchase is reviewable as built.
+  const shopOrder = await createShopOrder(
+    { orderId: order.id, shopId: product.shopId, status: 'DELIVERED', deliveredAt: new Date() },
+    db,
+  );
+  const orderItem = await createOrderItem(
+    { shopOrderId: shopOrder.id, productId: product.id, titleSnapshot: product.title },
+    db,
+  );
+  return {
+    orderItemId: orderItem.id,
+    productId: product.id,
+    shopId: product.shopId,
+    authorId: order.buyerId,
+  };
+}
+
+/**
+ * Creates a verified `Review` for a delivered purchase: rating 5, a title and a body that
+ * clears the review schema's ten-character minimum, with the shop and the author taken from
+ * that purchase. Auto-creates the delivered `ShopOrder`, its `Order` and an `OrderItem` on it
+ * unless `orderItemId` is supplied, in which case the shop and the author come from that
+ * item's own shop order and order.
+ */
+export async function createReview(
+  overrides: Partial<Prisma.ReviewUncheckedCreateInput> = {},
+  db: FactoryDb = testDb,
+): Promise<Review> {
+  const purchase = await resolveReviewPurchase(overrides, db);
+  return db.review.create({
+    data: {
+      productId: purchase.productId,
+      shopId: purchase.shopId,
+      orderItemId: purchase.orderItemId,
+      authorId: purchase.authorId,
+      // The rating the review schema accepts and the database CHECK repeats (1-5); a test of
+      // the range guard overrides it.
+      rating: 5,
+      title: 'Handmade with care',
+      body: 'Well made and arrived quickly, exactly as described.',
       ...overrides,
     },
   });

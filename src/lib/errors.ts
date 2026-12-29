@@ -12,7 +12,8 @@ export type DomainErrorCode =
   | 'STOCK_CONFLICT'
   | 'OWNERSHIP_DENIED'
   | 'PAYMENT_FAILED'
-  | 'UPLOAD_VALIDATION_FAILED';
+  | 'UPLOAD_VALIDATION_FAILED'
+  | 'AUTHENTICATION_REQUIRED';
 
 /** Base class for failures that map to a user-facing message instead of a 500. */
 export class DomainError extends Error {
@@ -78,5 +79,15 @@ export class UploadValidationError extends DomainError {
     options?: { cause?: unknown },
   ) {
     super('UPLOAD_VALIDATION_FAILED', message, options);
+  }
+}
+
+/** Raised when a caller needs an active session and has none. */
+export class AuthenticationError extends DomainError {
+  constructor(
+    message = 'Sign in to continue.',
+    options?: { cause?: unknown },
+  ) {
+    super('AUTHENTICATION_REQUIRED', message, options);
   }
 }

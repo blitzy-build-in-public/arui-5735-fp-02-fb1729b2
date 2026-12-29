@@ -7,7 +7,7 @@
 import type { UploadSignature } from '@/lib/cloudinary';
 import { signImageUpload } from '@/lib/cloudinary';
 import { UploadValidationError } from '@/lib/errors';
-import { requireShopOwnership } from '@/server/auth/guards';
+import { requireShopOwnershipForRoute } from '@/server/auth/guards';
 
 /**
  * A generated `Shop.id` is interpolated into the Cloudinary folder
@@ -27,6 +27,7 @@ const INVALID_SHOP_ID_MESSAGE = 'Invalid shop for image upload';
  * signature is short-lived and covers one upload.
  *
  * @throws {UploadValidationError} when `shopId` is not a plain folder segment.
+ * @throws {AuthenticationError} when there is no active session for the caller.
  * @throws {OwnershipError} when the shop does not exist or belongs to someone else.
  */
 export async function createUploadSignature(
@@ -39,8 +40,11 @@ export async function createUploadSignature(
   // Ownership is re-asserted here, not only in the route handler: a direct call
   // to this module bypasses `requireSeller`, and must still fail closed. The
   // guard resolves the session and re-reads the `User` row, so a suspended
-  // account is refused even with a still-valid JWT.
-  await requireShopOwnership(shopId);
+  // account is refused even with a still-valid JWT. It throws rather than
+  // redirects: a Route Handler's refusal is an HTTP status — 401 with no active
+  // session, 403 for another owner's shop — where a redirect would answer 307 to
+  // `/login` instead.
+  await requireShopOwnershipForRoute(shopId);
 
   return signImageUpload(shopId);
 }

@@ -27,6 +27,7 @@ import {
 } from '@/lib/constants';
 import { env } from '@/lib/env';
 import {
+  AuthenticationError,
   DomainError,
   OwnershipError,
   PaymentError,
@@ -391,7 +392,8 @@ type DomainErrorConstructor =
   | typeof StockConflictError
   | typeof OwnershipError
   | typeof PaymentError
-  | typeof UploadValidationError;
+  | typeof UploadValidationError
+  | typeof AuthenticationError;
 
 /** The built-in subclasses with their documented code and default user-facing message. */
 const BUILT_IN_ERRORS: Array<[string, DomainErrorConstructor, DomainErrorCode, string]> = [
@@ -419,6 +421,7 @@ const BUILT_IN_ERRORS: Array<[string, DomainErrorConstructor, DomainErrorCode, s
     'UPLOAD_VALIDATION_FAILED',
     'This file is not accepted. Please upload a valid image.',
   ],
+  ['AuthenticationError', AuthenticationError, 'AUTHENTICATION_REQUIRED', 'Sign in to continue.'],
 ];
 
 describe('DomainError', () => {
@@ -514,12 +517,13 @@ describe('built-in domain errors', () => {
     },
   );
 
-  it('uses the four documented codes, one per built-in subclass', () => {
+  it('uses the documented codes, one per built-in subclass', () => {
     const documented: DomainErrorCode[] = [
       'STOCK_CONFLICT',
       'OWNERSHIP_DENIED',
       'PAYMENT_FAILED',
       'UPLOAD_VALIDATION_FAILED',
+      'AUTHENTICATION_REQUIRED',
     ];
     const builtInCodes = BUILT_IN_ERRORS.map(([, ErrorClass]) => new ErrorClass().code);
 
