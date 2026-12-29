@@ -30,6 +30,10 @@ export type SearchBarProps = {
  * so a result set is shareable and pageable. The label is rendered for assistive technology only
  * (`labelHidden`), which names the field without adding visual clutter beside the compact control.
  *
+ * The field's `Input` carries `flex-1 min-w-0`, which grows its wrapper to fill the row beside the
+ * button and still lets it shrink below the input's intrinsic width inside the header's narrow
+ * bar. `Input`'s `className` styles that wrapper, not the control, so the control keeps `w-full`.
+ *
  * The input id and the landmark's accessible name are caller-supplied (defaulting to the header's
  * `site-search` / `Site search`) because a page can render more than one bar: the header mounts on
  * every page, and the home, search and 404 pages render their own, so each of those passes its own
@@ -58,6 +62,7 @@ export function SearchBar({
           labelHidden
           defaultValue={defaultValue ?? ''}
           autoComplete="off"
+          className="flex-1 min-w-0"
         />
         <Button type="submit">Search</Button>
       </div>

@@ -66,13 +66,18 @@ export function FilterPanel({ categories, params, className }: FilterPanelProps)
   return (
     <Card className={cn(className)}>
       <CardBody>
+        {/*
+          Two columns only while the card is as wide as the page: from `lg` up the /search page
+          puts this panel in one column of its four-column layout, ~190-222px inside the card's
+          padding, where more than one track cuts every control and its text to a few characters.
+        */}
         <form
           key={JSON.stringify(params)}
           action="/search"
           method="get"
           onSubmit={handleSubmit}
           aria-label="Filter search results"
-          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1"
         >
           {/*
             A native GET submit filters without JavaScript: the browser builds the /search query
@@ -160,15 +165,17 @@ export function FilterPanel({ categories, params, className }: FilterPanelProps)
             id="filter-location"
             name="location"
             label="Location"
-            placeholder="City, region or country"
+            placeholder="City, region, country"
             defaultValue={params.location ?? ''}
           />
 
-          <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
-            <Button variant="secondary" asChild>
+          <div className="flex flex-wrap items-center gap-2 col-span-full">
+            <Button variant="secondary" asChild className="whitespace-nowrap">
               <Link href={resetHref}>Reset</Link>
             </Button>
-            <Button type="submit">Apply filters</Button>
+            <Button type="submit" className="whitespace-nowrap">
+              Apply filters
+            </Button>
           </div>
         </form>
       </CardBody>
