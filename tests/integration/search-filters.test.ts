@@ -45,7 +45,11 @@ const DOCUMENTED_PAGE_SIZE = 24;
 /** Filler listings: one more than a page, so pagination always spans two pages. */
 const BULK_COUNT = 25;
 
-/** Publish instants sit on a fixed minute grid, so the `newest` ordering is fully determined. */
+/**
+ * Publish instants sit on a fixed minute grid, so the `newest` ordering is fully determined.
+ * Every row the fixture writes carries its own instant and price; the pagination cases that need
+ * a shared sort key create their tied pair themselves.
+ */
 const FIXTURE_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
 const MINUTE_MS = 60_000;
 
@@ -53,7 +57,7 @@ const MINUTE_MS = 60_000;
 const BULK_BASE_PRICE_CENTS = 3000;
 const BULK_PRICE_STEP_CENTS = 137;
 
-/** The migration that creates the extension and the two trigram indexes this suite pins. */
+/** The migration that creates the extension and the five trigram indexes this suite pins. */
 const INIT_MIGRATION = '20261228000000_init';
 
 const MISSING_INDEX_MESSAGE = `migration ${INIT_MIGRATION} was not applied to TEST_DATABASE_URL (run npx prisma migrate deploy)`;
@@ -99,6 +103,14 @@ function firstItem(result: SearchProductsResult): SearchProductItem {
     throw new Error('expected at least one search result');
   }
   return item;
+}
+
+/** The publish instant of a fixture row in epoch milliseconds, failing when it has none. */
+function publishedAtMs(product: Product): number {
+  if (product.publishedAt === null) {
+    throw new Error(`expected ${product.id} to carry a publish instant`);
+  }
+  return product.publishedAt.getTime();
 }
 
 /**
@@ -698,14 +710,29 @@ describe('filters applied alone', () => {
     expect(toMaxOnly.ids).not.toContain(at(fixture.bulk, 4).id);
     expect(toMaxOnly.ids).not.toContain(aboveMax.id);
 
-    // An inverted range is not rejected: it simply matches nothing.
+    // An inverted range is not rejected: it simply matches nothing. The bounds are drawn from
+    // listings the fixture holds on both sides — `priorityProduct` at 4700 clears the minimum
+    // and `archivedRateProduct` at 2600 sits under the maximum — so the empty page is the
+    // consequence of both bounds applying at once rather than of an empty field above the floor.
     const inverted = await searchProducts({
-      minPriceCents: 5000,
-      maxPriceCents: 4000,
+      minPriceCents: 4000,
+      maxPriceCents: 3000,
       sort: 'newest',
       page: 1,
     });
+    expect(fixture.priorityProduct.priceCents).toBe(4700);
+    expect(fixture.archivedRateProduct.priceCents).toBe(2600);
     expect(inverted).toEqual({ items: [], total: 0, page: 1, pageCount: 0 });
+
+    // Each bound is load-bearing on its own: dropped to the minimum alone the listing above it
+    // is admitted, and dropped to the maximum alone the listing below it is admitted.
+    const aboveMin = await collectAll({ minPriceCents: 4000, sort: 'newest' });
+    expect(aboveMin.first.total).toBeGreaterThanOrEqual(1);
+    expect(aboveMin.ids).toContain(fixture.priorityProduct.id);
+
+    const belowMax = await collectAll({ maxPriceCents: 3000, sort: 'newest' });
+    expect(belowMax.first.total).toBeGreaterThanOrEqual(1);
+    expect(belowMax.ids).toContain(fixture.archivedRateProduct.id);
   });
 
   it('rating: keeps listings at or above the threshold and drops a never-reviewed one', async () => {
@@ -1090,6 +1117,194 @@ describe('pagination', () => {
     expect(result.items).toHaveLength(DOCUMENTED_PAGE_SIZE);
     expect(result.pageCount).toBeGreaterThanOrEqual(2);
   });
+
+  it('breaks a publishedAt tie across the page boundary on id descending, with disjoint and repeatable pages', async () => {
+    const fixture = await seedFixture();
+
+    // Two listings share one publish instant half a minute between bulk minutes 12 and 13, so
+    // exactly 23 base listings are newer and the tied pair occupies positions 24 and 25: the
+    // 24-row page boundary runs through the middle of the tie group. Their prices (9100 and
+    // 9200) sit above the highest base price of 6425, so `publishedAt` is the only sort key the
+    // two share. They are created here rather than in `seedFixture` because the fixture cases
+    // assert an exact total and one distinct price per listing.
+    const tieInstant = new Date(FIXTURE_EPOCH_MS + 12.5 * MINUTE_MS);
+    const tieFields = {
+      shopId: fixture.portland.id,
+      categoryId: fixture.categories.bulk.id,
+      description: 'One of two listings published on the same instant.',
+      averageRating: null,
+      ratingCount: 0,
+      publishedAt: tieInstant,
+    };
+    const tieLowerId = await createProduct({
+      ...tieFields,
+      id: 'tie-newest-0001',
+      slug: 'tie-newest-0001',
+      title: 'Tie Newest Piece One',
+      priceCents: 9100,
+    });
+    const tieHigherId = await createProduct({
+      ...tieFields,
+      id: 'tie-newest-0002',
+      slug: 'tie-newest-0002',
+      title: 'Tie Newest Piece Two',
+      priceCents: 9200,
+    });
+    const activeListings = [
+      ...fixture.bulk,
+      fixture.titleMatch,
+      fixture.descriptionMatch,
+      fixture.lowercaseTitleMatch,
+      fixture.shopNameDecoy,
+      fixture.categoryNameDecoy,
+      fixture.standardProduct,
+      fixture.expressProduct,
+      fixture.priorityProduct,
+      fixture.archivedRateProduct,
+      fixture.unlinkedRateProduct,
+      tieLowerId,
+      tieHigherId,
+    ];
+
+    const pageOne = await searchProducts({ sort: 'newest', page: 1 });
+    const pageTwo = await searchProducts({ sort: 'newest', page: 2 });
+
+    expect(pageOne.total).toBe(activeListings.length);
+    expect(pageOne.total).toBe(BULK_COUNT + 10 + 2);
+    expect(pageOne.pageCount).toBe(2);
+    expect(pageOne.page).toBe(1);
+    expect(pageOne.items).toHaveLength(DOCUMENTED_PAGE_SIZE);
+    expect(pageTwo.total).toBe(pageOne.total);
+    expect(pageTwo.pageCount).toBe(pageOne.pageCount);
+    expect(pageTwo.page).toBe(2);
+    expect(pageTwo.items).toHaveLength(activeListings.length - DOCUMENTED_PAGE_SIZE);
+
+    // The two rows really are tied, and the page boundary really does fall inside the tie: the
+    // row before the pair is bulk minute 13 and the row after it is bulk minute 12.
+    expect(tieLowerId.id).toBe('tie-newest-0001');
+    expect(tieHigherId.id).toBe('tie-newest-0002');
+    expect(publishedAtMs(tieLowerId)).toBe(tieInstant.getTime());
+    expect(publishedAtMs(tieHigherId)).toBe(publishedAtMs(tieLowerId));
+    expect(publishedAtMs(at(fixture.bulk, 12))).toBeGreaterThan(publishedAtMs(tieLowerId));
+    expect(publishedAtMs(at(fixture.bulk, 11))).toBeLessThan(publishedAtMs(tieLowerId));
+    expect(at(pageOne.items, DOCUMENTED_PAGE_SIZE - 2).id).toBe(at(fixture.bulk, 12).id);
+    expect(at(pageTwo.items, 1).id).toBe(at(fixture.bulk, 11).id);
+
+    // `newest` breaks the tie on id descending, so the higher id closes page 1 and the lower id
+    // opens page 2 — the two rows an ordering without the tie-breaker could serve twice or skip.
+    expect(at(pageOne.items, DOCUMENTED_PAGE_SIZE - 1).id).toBe(tieHigherId.id);
+    expect(at(pageTwo.items, 0).id).toBe(tieLowerId.id);
+
+    // Every active listing is served exactly once across the two pages, the tied rows included.
+    const served = [...idsOf(pageOne), ...idsOf(pageTwo)];
+    expect(served).toHaveLength(activeListings.length);
+    expect(new Set(served).size).toBe(served.length);
+    expect(sortIds(served)).toEqual(sortedIds(activeListings));
+    expect(served.filter((id) => id === tieLowerId.id)).toHaveLength(1);
+    expect(served.filter((id) => id === tieHigherId.id)).toHaveLength(1);
+
+    // A second identical pair of calls returns the same ids in the same order.
+    const repeatOne = await searchProducts({ sort: 'newest', page: 1 });
+    const repeatTwo = await searchProducts({ sort: 'newest', page: 2 });
+    expect(idsOf(repeatOne)).toEqual(idsOf(pageOne));
+    expect(idsOf(repeatTwo)).toEqual(idsOf(pageTwo));
+  });
+
+  it('breaks a price tie across the page boundary on id ascending, with disjoint and repeatable pages', async () => {
+    const fixture = await seedFixture();
+
+    // Two listings share priceCents 4850, which falls between the 23rd and 24th base prices
+    // (4800 and 4918), so exactly 23 base listings are cheaper and the tied pair occupies
+    // positions 24 and 25 under `price_asc`: the 24-row page boundary runs through the middle of
+    // the tie group. Their publish instants (minutes 55 and 56) are their own, so `priceCents` is
+    // the only sort key the two share. They are created here rather than in `seedFixture`
+    // because the fixture cases assert an exact total and one distinct price per listing.
+    const tiePriceCents = 4850;
+    const tieFields = {
+      shopId: fixture.portland.id,
+      categoryId: fixture.categories.bulk.id,
+      description: 'One of two listings priced at the same amount.',
+      priceCents: tiePriceCents,
+      averageRating: null,
+      ratingCount: 0,
+    };
+    // The higher id is written first, so rows handed back in insertion order would put it ahead
+    // of its sibling and fail the boundary assertion below; only the id tie-breaker orders them.
+    const tieHigherId = await createProduct({
+      ...tieFields,
+      id: 'tie-price-0002',
+      slug: 'tie-price-0002',
+      title: 'Tie Price Piece Two',
+      publishedAt: atMinute(56),
+    });
+    const tieLowerId = await createProduct({
+      ...tieFields,
+      id: 'tie-price-0001',
+      slug: 'tie-price-0001',
+      title: 'Tie Price Piece One',
+      publishedAt: atMinute(55),
+    });
+    const activeListings = [
+      ...fixture.bulk,
+      fixture.titleMatch,
+      fixture.descriptionMatch,
+      fixture.lowercaseTitleMatch,
+      fixture.shopNameDecoy,
+      fixture.categoryNameDecoy,
+      fixture.standardProduct,
+      fixture.expressProduct,
+      fixture.priorityProduct,
+      fixture.archivedRateProduct,
+      fixture.unlinkedRateProduct,
+      tieLowerId,
+      tieHigherId,
+    ];
+
+    const pageOne = await searchProducts({ sort: 'price_asc', page: 1 });
+    const pageTwo = await searchProducts({ sort: 'price_asc', page: 2 });
+
+    expect(pageOne.total).toBe(activeListings.length);
+    expect(pageOne.total).toBe(BULK_COUNT + 10 + 2);
+    expect(pageOne.pageCount).toBe(2);
+    expect(pageOne.page).toBe(1);
+    expect(pageOne.items).toHaveLength(DOCUMENTED_PAGE_SIZE);
+    expect(pageTwo.total).toBe(pageOne.total);
+    expect(pageTwo.pageCount).toBe(pageOne.pageCount);
+    expect(pageTwo.page).toBe(2);
+    expect(pageTwo.items).toHaveLength(activeListings.length - DOCUMENTED_PAGE_SIZE);
+
+    // The two rows really are tied on price alone, and the page boundary really does fall inside
+    // the tie: the row before the pair costs 4800 and the row after it costs 4918.
+    expect(tieLowerId.id).toBe('tie-price-0001');
+    expect(tieHigherId.id).toBe('tie-price-0002');
+    expect(tieLowerId.priceCents).toBe(tiePriceCents);
+    expect(tieHigherId.priceCents).toBe(tiePriceCents);
+    expect(publishedAtMs(tieHigherId)).not.toBe(publishedAtMs(tieLowerId));
+    expect(fixture.titleMatch.priceCents).toBe(4800);
+    expect(at(pageOne.items, DOCUMENTED_PAGE_SIZE - 2).id).toBe(fixture.titleMatch.id);
+    expect(at(pageOne.items, DOCUMENTED_PAGE_SIZE - 2).priceCents).toBeLessThan(tiePriceCents);
+    expect(at(pageTwo.items, 1).id).toBe(at(fixture.bulk, 13).id);
+    expect(at(pageTwo.items, 1).priceCents).toBeGreaterThan(tiePriceCents);
+
+    // `price_asc` breaks the tie on id ascending, so the lower id closes page 1 and the higher
+    // id opens page 2 — rows an ordering without the tie-breaker could serve twice or skip.
+    expect(at(pageOne.items, DOCUMENTED_PAGE_SIZE - 1).id).toBe(tieLowerId.id);
+    expect(at(pageTwo.items, 0).id).toBe(tieHigherId.id);
+
+    // Every active listing is served exactly once across the two pages, the tied rows included.
+    const served = [...idsOf(pageOne), ...idsOf(pageTwo)];
+    expect(served).toHaveLength(activeListings.length);
+    expect(new Set(served).size).toBe(served.length);
+    expect(sortIds(served)).toEqual(sortedIds(activeListings));
+    expect(served.filter((id) => id === tieLowerId.id)).toHaveLength(1);
+    expect(served.filter((id) => id === tieHigherId.id)).toHaveLength(1);
+
+    // A second identical pair of calls returns the same ids in the same order.
+    const repeatOne = await searchProducts({ sort: 'price_asc', page: 1 });
+    const repeatTwo = await searchProducts({ sort: 'price_asc', page: 2 });
+    expect(idsOf(repeatOne)).toEqual(idsOf(pageOne));
+    expect(idsOf(repeatTwo)).toEqual(idsOf(pageTwo));
+  });
 });
 
 describe('sorts', () => {
@@ -1136,21 +1351,45 @@ describe('sorts', () => {
 });
 
 describe('schema guarantees', () => {
-  it('has the pg_trgm extension and both trigram GIN indexes the init migration creates', async () => {
+  it('has the pg_trgm extension and all five trigram GIN indexes across Product and Shop', async () => {
     const indexes = await testDb.$queryRaw<{ indexname: string; indexdef: string }[]>`
       SELECT indexname, indexdef
       FROM pg_indexes
-      WHERE schemaname = current_schema() AND tablename = 'Product'
+      WHERE schemaname = current_schema() AND tablename IN ('Product', 'Shop')
     `;
     const definitions = indexes.map((index) => index.indexdef);
 
-    // Without these two indexes the ILIKE each `contains` compiles to would scan the table. The
-    // definitions are pinned rather than merely counted, so a btree on the same column fails.
+    // Without the Product pair the ILIKE each free-text `contains` compiles to would scan the
+    // table. Each definition is pinned by index name and operator class rather than merely
+    // counted, so a btree on the same column fails.
     expect(definitions, MISSING_INDEX_MESSAGE).toContainEqual(
-      expect.stringMatching(/USING gin \(title gin_trgm_ops\)/i),
+      expect.stringMatching(/"Product_title_idx" ON .+ USING gin \(title gin_trgm_ops\)/i),
     );
     expect(definitions, MISSING_INDEX_MESSAGE).toContainEqual(
-      expect.stringMatching(/USING gin \(description gin_trgm_ops\)/i),
+      expect.stringMatching(
+        /"Product_description_idx" ON .+ USING gin \(description gin_trgm_ops\)/i,
+      ),
+    );
+
+    // The location filter's `contains` compiles to an ILIKE over Shop.locationCity,
+    // locationRegion and locationCountry, so those three columns carry the same trigram index
+    // the free-text match uses. The init migration and prisma/schema.prisma declare all five
+    // indexes; a migration that dropped one of the Shop indexes would leave the location filter
+    // unindexed, which the three assertions below refuse.
+    expect(definitions, MISSING_INDEX_MESSAGE).toContainEqual(
+      expect.stringMatching(
+        /"Shop_locationCity_idx" ON .+ USING gin \("locationCity" gin_trgm_ops\)/i,
+      ),
+    );
+    expect(definitions, MISSING_INDEX_MESSAGE).toContainEqual(
+      expect.stringMatching(
+        /"Shop_locationRegion_idx" ON .+ USING gin \("locationRegion" gin_trgm_ops\)/i,
+      ),
+    );
+    expect(definitions, MISSING_INDEX_MESSAGE).toContainEqual(
+      expect.stringMatching(
+        /"Shop_locationCountry_idx" ON .+ USING gin \("locationCountry" gin_trgm_ops\)/i,
+      ),
     );
 
     const extensions = await testDb.$queryRaw<{ extname: string }[]>`
