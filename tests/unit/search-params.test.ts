@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { SHIPPING_SPEEDS, type ShippingSpeedValue } from '@/lib/constants';
 import {
+  MAX_SEARCH_PAGE,
   parseSearchParams,
   SEARCH_SORTS,
   searchParamsSchema,
@@ -213,7 +214,15 @@ describe('parseSearchParams degrades invalid values instead of throwing', () => 
     });
   });
 
-  const invalidPages = ['abc', '0', '-3', '1.5', 'Infinity'];
+  const invalidPages = [
+    'abc',
+    '0',
+    '-3',
+    '1.5',
+    'Infinity',
+    '999999999999999999999',
+    String(MAX_SEARCH_PAGE + 1),
+  ];
   it.each(invalidPages)('falls back to page one for the invalid page %j', (page) => {
     expect(parseSearchParams({ page })).toEqual({ sort: 'newest', page: 1 });
   });
@@ -222,6 +231,7 @@ describe('parseSearchParams degrades invalid values instead of throwing', () => 
     ['1', 1],
     ['3', 3],
     ['24', 24],
+    [String(MAX_SEARCH_PAGE), MAX_SEARCH_PAGE],
   ];
   it.each(validPages)('keeps the valid page %s as the number %d', (page, expected) => {
     expect(parseSearchParams({ page })).toEqual({ sort: 'newest', page: expected });

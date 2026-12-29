@@ -73,11 +73,22 @@ const decimalPriceQueryField = z
   .catch(undefined);
 
 /**
+ * Highest page number `/search` accepts: bounds the value so the row offset `searchProducts`
+ * computes from it stays well inside PostgreSQL's `OFFSET` range. A page beyond this - however
+ * large the query string claims - degrades to page 1 like any other invalid page, instead of
+ * producing an offset the database rejects.
+ */
+export const MAX_SEARCH_PAGE = 100_000;
+
+/**
  * Query contract for `/search`: the nine query keys of the search page, strict so an unknown key
  * is an error rather than silently stripped, transformed into `SearchParams`. Each filter field
  * carries `.catch(undefined)` and `sort`/`page` carry `.default(...)` inside `.catch(...)`, so an
- * omitted or unparseable value yields the default rather than a failure. An inverted price range
- * is deliberately not rejected: both bounds pass through and the query matches nothing.
+ * omitted or unparseable value yields the default rather than a failure. `page` is additionally
+ * capped at {@link MAX_SEARCH_PAGE}, so an out-of-range page number degrades to page 1 while
+ * every page inside the bound is kept, however far past the catalogue's last page it sits. An
+ * inverted price range is deliberately not rejected: both bounds pass through and the query
+ * matches nothing.
  */
 export const searchParamsSchema = z
   .object({
@@ -89,7 +100,7 @@ export const searchParamsSchema = z
     shippingSpeed: z.enum(SHIPPING_SPEEDS).optional().catch(undefined),
     location: z.string().trim().min(1).max(120).optional().catch(undefined),
     sort: z.enum(SEARCH_SORTS).default('newest').catch('newest'),
-    page: z.coerce.number().int().min(1).default(1).catch(1),
+    page: z.coerce.number().int().min(1).max(MAX_SEARCH_PAGE).default(1).catch(1),
   })
   .strict()
   .transform((value): SearchParams => {

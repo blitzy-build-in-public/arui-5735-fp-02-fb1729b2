@@ -42,8 +42,8 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
 
   const controlClasses = cn(
     'block w-full rounded-lg border bg-surface px-3 py-2 text-text placeholder:text-text-muted appearance-none pr-10',
-    error ? 'border-danger-600' : 'border-border-strong',
-    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+    error ? 'border-danger-600' : 'border-border-strong enabled:hover:border-text-muted',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:bg-surface-muted disabled:opacity-60',
   );
 
   return (
@@ -58,7 +58,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
           required={required}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
-          className={cn(controlClasses)}
+          className={controlClasses}
           {...rest}
         >
           {children}

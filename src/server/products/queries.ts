@@ -62,9 +62,24 @@ const PRODUCT_IMAGE_ARGS = {
   orderBy: [{ position: 'asc' }, { id: 'asc' }],
 } satisfies Prisma.Product$imagesArgs;
 
-/** Just the leading photo's URL, for the lists that render one thumbnail per product. */
+/**
+ * Just the leading photo's URL, for the reads that render a thumbnail and need no description:
+ * the seller's product list rows and the cart and checkout variant context.
+ */
 const PRIMARY_IMAGE_ARGS = {
   select: { url: true },
+  orderBy: [{ position: 'asc' }, { id: 'asc' }],
+  take: 1,
+} satisfies Prisma.Product$imagesArgs;
+
+/**
+ * The leading photo's URL and its seller-authored alt text, for the home page's product cards:
+ * the card renders the photo and falls back to the product title only when the seller wrote no
+ * alt text. Kept apart from `PRIMARY_IMAGE_ARGS` so the seller rows and the cart variant context
+ * keep selecting the single column they use.
+ */
+const RECENT_PRODUCT_IMAGE_ARGS = {
+  select: { url: true, altText: true },
   orderBy: [{ position: 'asc' }, { id: 'asc' }],
   take: 1,
 } satisfies Prisma.Product$imagesArgs;
@@ -203,7 +218,7 @@ const SHOP_PRODUCT_SUMMARY_SELECT = {
   variants: VARIANT_STOCK_ARGS,
 } satisfies Prisma.ProductSelect;
 
-/** One product card on the home page. */
+/** One product card on the home page: its leading photo with the alt text that describes it. */
 const RECENT_PRODUCT_SELECT = {
   id: true,
   slug: true,
@@ -214,7 +229,7 @@ const RECENT_PRODUCT_SELECT = {
   ratingCount: true,
   publishedAt: true,
   shop: { select: SHOP_BADGE_SELECT },
-  images: PRIMARY_IMAGE_ARGS,
+  images: RECENT_PRODUCT_IMAGE_ARGS,
   variants: VARIANT_STOCK_ARGS,
 } satisfies Prisma.ProductSelect;
 
@@ -324,6 +339,7 @@ export interface RecentProduct {
   publishedAt: Date | null;
   shop: { id: string; name: string; slug: string };
   primaryImageUrl: string | null;
+  primaryImageAlt: string | null;
   totalStock: number;
   inStock: boolean;
 }
@@ -416,6 +432,7 @@ function toRecentProduct(row: RecentProductRow): RecentProduct {
     publishedAt: row.publishedAt,
     shop: row.shop,
     primaryImageUrl: row.images[0]?.url ?? null,
+    primaryImageAlt: row.images[0]?.altText ?? null,
     totalStock,
     inStock: totalStock > 0,
   };

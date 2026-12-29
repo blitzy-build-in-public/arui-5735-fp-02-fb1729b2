@@ -49,7 +49,12 @@ import {
   uploadedAssetSchema,
 } from '@/lib/validations/product';
 import { reviewSchema } from '@/lib/validations/review';
-import { SEARCH_SORTS, parseSearchParams, searchParamsSchema } from '@/lib/validations/search';
+import {
+  MAX_SEARCH_PAGE,
+  SEARCH_SORTS,
+  parseSearchParams,
+  searchParamsSchema,
+} from '@/lib/validations/search';
 import {
   archiveShippingRateSchema,
   createShopSchema,
@@ -1960,8 +1965,13 @@ describe('searchParamsSchema', () => {
     expect(searchParamsSchema.parse({ page: 'last' })).toEqual({ sort: 'newest', page: 1 });
   });
 
-  it('accepts a deep page number rather than capping pagination in the schema', () => {
+  it('keeps a deep page number up to the bound and degrades one past it to the first page', () => {
     expect(searchParamsSchema.parse({ page: '999' }).page).toBe(999);
+    expect(searchParamsSchema.parse({ page: String(MAX_SEARCH_PAGE) }).page).toBe(MAX_SEARCH_PAGE);
+    expect(searchParamsSchema.parse({ page: String(MAX_SEARCH_PAGE + 1) })).toEqual({
+      sort: 'newest',
+      page: 1,
+    });
   });
 
   it.each([

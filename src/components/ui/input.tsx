@@ -22,11 +22,13 @@ export type InputProps = {
 
 /**
  * Control utilities: full-width block layout on the surface token, the shared `rounded-lg` radius
- * that `Button` also uses, and the focus-visible ring every interactive primitive in this folder
- * carries verbatim.
+ * that `Button` also uses, the focus-visible ring every interactive primitive in this folder
+ * carries verbatim, and the disabled treatment that stops an uneditable field from looking
+ * editable: the same `disabled:opacity-60` step `Button` uses, with the muted surface and a
+ * not-allowed cursor in place of its `pointer-events-none`.
  */
 const CONTROL_CLASSES =
-  'block w-full rounded-lg border bg-surface px-3 py-2 text-text placeholder:text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface';
+  'block w-full rounded-lg border bg-surface px-3 py-2 text-text placeholder:text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:bg-surface-muted disabled:opacity-60';
 
 // Text field primitive: label, control, hint and error rendered as one unit.
 /**
@@ -73,7 +75,10 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         required={required}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
-        className={cn(CONTROL_CLASSES, error ? 'border-danger-600' : 'border-border-strong')}
+        className={cn(
+          CONTROL_CLASSES,
+          error ? 'border-danger-600' : 'border-border-strong enabled:hover:border-text-muted',
+        )}
       />
       {hint ? (
         <p id={`${id}-hint`} className="text-sm text-text-muted">

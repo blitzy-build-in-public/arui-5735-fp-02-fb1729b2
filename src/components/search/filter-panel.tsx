@@ -25,7 +25,21 @@ export type FilterPanelProps = {
 /** Query keys the filter form submits, in the order the controls render. */
 const FILTER_KEYS = ['category', 'minPrice', 'maxPrice', 'minRating', 'shippingSpeed', 'location'] as const;
 
-/** Search filter form that pushes the chosen filters to /search as URL search params. */
+/**
+ * Options of the "Minimum rating" select: the whole 1–5 star scale the search params schema
+ * accepts, so every rating a URL can carry has a matching option and the control shows it.
+ */
+const MIN_RATING_OPTIONS: readonly { value: string; label: string }[] = [1, 2, 3, 4, 5].map(
+  (rating) => ({
+    value: String(rating),
+    label: rating === 1 ? '1 star' : `${rating} stars`,
+  }),
+);
+
+/**
+ * Search filter form for `/search`: a native GET form so the filters apply without JavaScript,
+ * enhanced on the client with an App Router navigation that pushes the chosen filters.
+ */
 export function FilterPanel({ categories, params, className }: FilterPanelProps): ReactElement {
   const router = useRouter();
 
@@ -54,10 +68,24 @@ export function FilterPanel({ categories, params, className }: FilterPanelProps)
       <CardBody>
         <form
           key={JSON.stringify(params)}
+          action="/search"
+          method="get"
           onSubmit={handleSubmit}
           aria-label="Filter search results"
           className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
         >
+          {/*
+            A native GET submit filters without JavaScript: the browser builds the /search query
+            from the named controls below, and blank controls submit empty values the search-params
+            schema reads as absent. The term and a non-default sort are not controls of this form,
+            so they travel as hidden fields and keep the context the client path preserves; with
+            JavaScript, `handleSubmit` replaces the native submit and reads the six filter controls
+            only, so neither hidden field changes the URL it pushes.
+          */}
+          {params.q ? <input type="hidden" name="q" value={params.q} /> : null}
+          {params.sort !== 'newest' ? (
+            <input type="hidden" name="sort" value={params.sort} />
+          ) : null}
           <Select
             id="filter-category"
             name="category"
@@ -107,9 +135,11 @@ export function FilterPanel({ categories, params, className }: FilterPanelProps)
             defaultValue={params.minRating !== undefined ? String(params.minRating) : ''}
           >
             <option value="">Any</option>
-            <option value="3">3 stars</option>
-            <option value="4">4 stars</option>
-            <option value="5">5 stars</option>
+            {MIN_RATING_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </Select>
 
           <Select

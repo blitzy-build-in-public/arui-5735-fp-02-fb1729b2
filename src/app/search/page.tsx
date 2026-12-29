@@ -26,7 +26,7 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Search' };
 
 /** Props of the search route: Next.js 14 hands the query string over as a plain, synchronous object. */
-type SearchPageProps = {
+export type SearchPageProps = {
   searchParams: Record<string, string | string[] | undefined>;
 };
 
@@ -54,7 +54,7 @@ function describeAppliedFilters(params: SearchParams): string {
     clauses.push(`category ${params.category}`);
   }
   if (params.minRating !== undefined) {
-    clauses.push(`rated ${params.minRating} stars or more`);
+    clauses.push(`rated ${params.minRating} ${params.minRating === 1 ? 'star' : 'stars'} or more`);
   }
   if (params.shippingSpeed) {
     clauses.push(`${SHIPPING_SPEED_LABELS[params.shippingSpeed]} shipping or faster`);
@@ -77,6 +77,16 @@ function describeAppliedFilters(params: SearchParams): string {
     return 'Try a different search term or clear the filters.';
   }
   return `No products matched: ${clauses.join(', ')}.`;
+}
+
+/**
+ * Describes a requested page that sits past the last page of a non-empty result set. The search
+ * matched something, so the figures say how much and the sentence says why the page is empty.
+ */
+function describePagePastTheEnd(total: number, pageCount: number, page: number): string {
+  const results = total === 1 ? '1 result' : `${total} results`;
+  const pages = pageCount === 1 ? '1 page' : `${pageCount} pages`;
+  return `The search matched ${results} across ${pages}, so there is nothing to show on page ${page}.`;
 }
 
 /**
@@ -120,16 +130,55 @@ function buildPageHref(
  * category list are awaited in parallel, and the page composes the filter panel, sort control,
  * result grid and pagination. It adds no filter, sort or slice of its own — `searchProducts` owns
  * the predicate, the ordering and the 24-per-page window.
+ *
+ * A page number past the last page is its own state, never the no-results state: `searchProducts`
+ * answers it with an empty row set beside the true `total` and `pageCount`, so the visitor is told
+ * what the search did match and is sent to the last page that exists.
  */
 export default async function SearchPage({ searchParams }: SearchPageProps): Promise<ReactElement> {
   const params = parseSearchParams(searchParams);
   const [results, categories] = await Promise.all([searchProducts(params), listHomeCategories()]);
   const { items, total, page, pageCount } = results;
 
+  // Both empty outcomes arrive as zero rows, so the branch keys on the result rather than the row
+  // count: only `total === 0` means nothing matched the filters, while zero rows with a non-zero
+  // `total` means the requested page sits past the end of the result set.
+  const emptyResultState =
+    total === 0 ? (
+      <EmptyState
+        className="mt-4"
+        title="No products matched"
+        description={describeAppliedFilters(params)}
+        action={
+          <Button asChild>
+            <Link href="/search">Clear filters</Link>
+          </Button>
+        }
+      />
+    ) : (
+      <EmptyState
+        className="mt-4"
+        title="This page is past the end of the results"
+        description={describePagePastTheEnd(total, pageCount, page)}
+        action={
+          <Button asChild>
+            <Link href={buildPageHref(searchParams, params, pageCount)}>
+              {`Go to page ${pageCount}`}
+            </Link>
+          </Button>
+        }
+      />
+    );
+
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col px-4 py-6">
       <h1 className="text-2xl font-semibold text-text">Search</h1>
-      <SearchBar defaultValue={params.q} className="mt-4 max-w-2xl" />
+      <SearchBar
+        id="page-search"
+        ariaLabel="Search the catalogue"
+        defaultValue={params.q}
+        className="mt-4 max-w-2xl"
+      />
 
       <div className="mt-6 lg:grid lg:grid-cols-4 lg:gap-8">
         <FilterPanel categories={categories} params={params} className="lg:col-span-1" />
@@ -143,16 +192,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps): Pro
           </div>
 
           {items.length === 0 ? (
-            <EmptyState
-              className="mt-4"
-              title="No products matched"
-              description={describeAppliedFilters(params)}
-              action={
-                <Button asChild>
-                  <Link href="/search">Clear filters</Link>
-                </Button>
-              }
-            />
+            emptyResultState
           ) : (
             <>
               <section aria-labelledby="search-results-heading" className="mt-4">

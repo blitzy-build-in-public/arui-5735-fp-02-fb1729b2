@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,14 @@ export type TabsProps = {
 };
 
 /**
+ * Reduces a caller-supplied tab id to the characters a DOM `id` and an `aria-*` IDREF may carry, so
+ * an id holding whitespace, a quote or other punctuation still yields a single valid token.
+ */
+function toDomToken(value: string): string {
+  return value.replace(/[^A-Za-z0-9_-]/g, '-');
+}
+
+/**
  * Renders a tabbed section: a `tablist` of `Button` instances carrying `role="tab"` above one
  * `tabpanel` per item.
  *
@@ -27,8 +35,13 @@ export type TabsProps = {
  * - The tabs use a roving tabindex — the selected tab is `tabIndex={0}` and every other is `-1`.
  *   `ArrowRight` and `ArrowLeft` move between tabs with wraparound, and `Home`/`End` jump to the
  *   first and last tab. Selection follows focus: moving focus also activates the tab.
- * - Every panel renders with `id="panel-<id>"` and `aria-labelledby="tab-<id>"` pointing back at
- *   its tab, so `aria-controls` always resolves; the inactive panels carry the `hidden` attribute
+ * - Every tab and panel carries a DOM-safe id derived from the tab id —
+ *   `tab-<instance>-<index>-<token>` and `panel-<instance>-<index>-<token>` — where `<instance>` is
+ *   a per-component `useId` prefix, `<index>` is the tab's position and `<token>` is the tab id
+ *   reduced to `[A-Za-z0-9_-]`. A raw id holding whitespace, quotes or punctuation therefore still
+ *   gives one valid token, and the position keeps two raw ids that reduce to the same token
+ *   distinct. Each tab's `aria-controls` resolves to exactly its panel's id and that panel's
+ *   `aria-labelledby` points back at the tab; the inactive panels carry the `hidden` attribute
  *   rather than being unmounted.
  */
 export function Tabs({ tabs, defaultTab, className }: TabsProps): ReactElement {
@@ -39,6 +52,16 @@ export function Tabs({ tabs, defaultTab, className }: TabsProps): ReactElement {
       : first;
   });
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const instanceId = toDomToken(useId());
+  const items = tabs.map((tab, index) => {
+    const token = toDomToken(tab.id);
+    return {
+      tab,
+      index,
+      tabId: `tab-${instanceId}-${index}-${token}`,
+      panelId: `panel-${instanceId}-${index}-${token}`,
+    };
+  });
 
   function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number): void {
     let nextIndex: number;
@@ -69,7 +92,7 @@ export function Tabs({ tabs, defaultTab, className }: TabsProps): ReactElement {
   return (
     <div className={cn('flex flex-col gap-4', className)}>
       <div role="tablist" className="flex flex-wrap gap-1 border-b border-border">
-        {tabs.map((tab, index) => {
+        {items.map(({ tab, index, tabId, panelId }) => {
           const isSelected = tab.id === selected;
 
           return (
@@ -80,16 +103,16 @@ export function Tabs({ tabs, defaultTab, className }: TabsProps): ReactElement {
               }}
               type="button"
               role="tab"
-              id={`tab-${tab.id}`}
+              id={tabId}
               aria-selected={isSelected}
-              aria-controls={`panel-${tab.id}`}
+              aria-controls={panelId}
               tabIndex={isSelected ? 0 : -1}
               variant="ghost"
               size="sm"
               onClick={() => setSelected(tab.id)}
               onKeyDown={(event) => handleKeyDown(event, index)}
               className={cn(
-                'rounded px-3 py-2 text-sm font-medium',
+                'px-3 py-2 text-sm font-medium',
                 isSelected ? 'bg-brand-50 text-brand-700' : 'text-text-muted',
               )}
             >
@@ -98,12 +121,12 @@ export function Tabs({ tabs, defaultTab, className }: TabsProps): ReactElement {
           );
         })}
       </div>
-      {tabs.map((tab) => (
+      {items.map(({ tab, tabId, panelId }) => (
         <section
           key={tab.id}
           role="tabpanel"
-          id={`panel-${tab.id}`}
-          aria-labelledby={`tab-${tab.id}`}
+          id={panelId}
+          aria-labelledby={tabId}
           hidden={tab.id !== selected}
           tabIndex={0}
           className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface"

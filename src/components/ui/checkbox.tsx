@@ -22,6 +22,9 @@ export type CheckboxProps = {
  * - `id` is required and caller-supplied: this primitive is rendered from Server Components and
  *   uses no hooks, so the caller owns the id that binds the label, the hint and the error
  *   paragraph to the input.
+ * - The browser paints the checked glyph itself, so `accent-brand-600` sets the `accent-color`
+ *   that themes it, and `rounded-lg` is the control radius shared with `Button`, `Input`,
+ *   `Textarea` and `Select`.
  * - `aria-invalid` follows `error`, and `aria-describedby` lists whichever of `${id}-hint` and
  *   `${id}-error` are rendered; the error paragraph carries `role="alert"`.
  * - `labelHidden` adds `sr-only` to the label for a control already named by surrounding content.
@@ -40,9 +43,9 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
       .join(' ') || undefined;
 
   const inputClasses = cn(
-    'h-4 w-4 shrink-0 rounded border text-brand-600',
-    error ? 'border-danger-600' : 'border-border-strong',
-    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+    'h-4 w-4 shrink-0 rounded-lg border accent-brand-600',
+    error ? 'border-danger-600' : 'border-border-strong enabled:hover:border-text-muted',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:opacity-60',
   );
 
   return (

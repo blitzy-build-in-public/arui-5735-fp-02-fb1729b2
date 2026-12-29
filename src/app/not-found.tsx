@@ -40,7 +40,7 @@ export default function NotFound(): ReactElement {
           </div>
         }
       />
-      <SearchBar />
+      <SearchBar id="not-found-search" ariaLabel="Search the catalogue" />
     </main>
   );
 }

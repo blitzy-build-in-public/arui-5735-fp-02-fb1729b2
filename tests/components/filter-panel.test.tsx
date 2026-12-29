@@ -75,6 +75,40 @@ function optionEntries(select: HTMLElement): { value: string; label: string }[] 
     }));
 }
 
+/** The form's hidden inputs as `{ name, value }` pairs in render order. */
+function hiddenInputs(form: HTMLElement): { name: string; value: string }[] {
+  return Array.from(form.querySelectorAll<HTMLInputElement>('input[type="hidden"]')).map((input) => ({
+    name: input.name,
+    value: input.value,
+  }));
+}
+
+/** Hidden-field cases: the native GET submit carries the term and a non-default sort along. */
+const HIDDEN_INPUT_CASES: {
+  description: string;
+  params: SearchParams;
+  hidden: { name: string; value: string }[];
+}[] = [
+  {
+    description: 'carries the term and a non-default sort',
+    params: { q: 'mug', sort: 'price_asc', page: 1 },
+    hidden: [
+      { name: 'q', value: 'mug' },
+      { name: 'sort', value: 'price_asc' },
+    ],
+  },
+  {
+    description: 'carries the term only while the sort stays the newest default',
+    params: { q: 'mug', sort: 'newest', page: 1 },
+    hidden: [{ name: 'q', value: 'mug' }],
+  },
+  {
+    description: 'carries neither on a first visit with no filters',
+    params: NO_FILTERS,
+    hidden: [],
+  },
+];
+
 /** Reset-link cases: the current term is kept however the other params stand. */
 const RESET_CASES: { description: string; params: SearchParams; href: string }[] = [
   {
@@ -115,6 +149,26 @@ describe('FilterPanel', () => {
     expect(within(form).getByRole('button', { name: APPLY_BUTTON })).toBeInTheDocument();
   });
 
+  it('submits as a native GET form to /search so the filters also apply without JavaScript', () => {
+    renderPanel(NO_FILTERS);
+
+    const form = screen.getByRole('form', { name: 'Filter search results' });
+
+    expect(form).toHaveAttribute('action', '/search');
+    expect(form).toHaveAttribute('method', 'get');
+  });
+
+  it.each(HIDDEN_INPUT_CASES)(
+    'keeps the term and sort context for the native submit: $description',
+    ({ params, hidden }) => {
+      renderPanel(params);
+
+      const form = screen.getByRole('form', { name: 'Filter search results' });
+
+      expect(hiddenInputs(form)).toEqual(hidden);
+    },
+  );
+
   it('starts every control unset, with an Any option in the category, rating and speed selects', () => {
     renderPanel(NO_FILTERS);
 
@@ -141,6 +195,8 @@ describe('FilterPanel', () => {
     ]);
     expect(optionEntries(minRating)).toEqual([
       { value: '', label: 'Any' },
+      { value: '1', label: '1 star' },
+      { value: '2', label: '2 stars' },
       { value: '3', label: '3 stars' },
       { value: '4', label: '4 stars' },
       { value: '5', label: '5 stars' },
@@ -210,6 +266,8 @@ describe('FilterPanel', () => {
     expect(query.get('sort')).toBe(sort);
     expect(query.get('category')).toBe('textiles');
     expect(query.has('page')).toBe(false);
+    // The hidden fields the native submit needs must not leak into the URL the handler pushes.
+    expect(Object.fromEntries(query)).toEqual({ category: 'textiles', q: 'mug', sort });
   });
 
   it('populates every control from the params it is given', () => {
@@ -231,6 +289,12 @@ describe('FilterPanel', () => {
     expect(screen.getByLabelText('Minimum rating')).toHaveValue('4');
     expect(screen.getByLabelText('Shipping speed')).toHaveValue('EXPRESS');
     expect(screen.getByLabelText('Location')).toHaveValue('Asheville');
+  });
+
+  it.each([1, 2])('reflects an applied minimum rating of %i stars in its select', (minRating) => {
+    renderPanel({ sort: 'newest', page: 1, minRating });
+
+    expect(screen.getByLabelText('Minimum rating')).toHaveValue(String(minRating));
   });
 
   it.each(RESET_CASES)('links reset to /search so it $description', ({ params, href }) => {

@@ -63,8 +63,8 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
         aria-describedby={describedBy}
         className={cn(
           'block w-full min-h-24 rounded-lg border bg-surface px-3 py-2 text-text placeholder:text-text-muted',
-          error ? 'border-danger-600' : 'border-border-strong',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+          error ? 'border-danger-600' : 'border-border-strong enabled:hover:border-text-muted',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:bg-surface-muted disabled:opacity-60',
         )}
         {...rest}
       />

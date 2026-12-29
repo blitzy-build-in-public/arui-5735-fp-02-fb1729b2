@@ -754,12 +754,14 @@ describe('listRecentProducts', () => {
       publicId: unique('shops/board/back'),
       url: 'https://res.cloudinary.com/placeholder-cloud/image/upload/v1/board-back.jpg',
       position: 2,
+      altText: 'Back view of the reclaimed oak board',
     });
     await createProductImage({
       productId: product.id,
       publicId: unique('shops/board/front'),
       url: primaryUrl,
       position: 0,
+      altText: 'Front view of the reclaimed oak board',
     });
     createdProductIds.push(product.id);
     await createProductVariant({ productId: product.id, optionKey: 'k1', stock: 3 });
@@ -779,6 +781,7 @@ describe('listRecentProducts', () => {
       publishedAt,
       shop: { id: shop.id, name: 'Recent Card Atelier', slug: shop.slug },
       primaryImageUrl: primaryUrl,
+      primaryImageAlt: 'Front view of the reclaimed oak board',
       totalStock: 5,
       inStock: true,
     });

@@ -36,7 +36,7 @@ export default async function HomePage(): Promise<ReactElement> {
         <Card>
           <CardBody className="flex flex-col gap-5 p-6 sm:p-8">
             <div className="flex flex-col gap-2">
-              <h1 id="home-hero-heading" className="text-2xl font-semibold text-text sm:text-3xl">
+              <h1 id="home-hero-heading" className="text-2xl font-semibold text-text">
                 Handmade Marketplace
               </h1>
               <p className="max-w-2xl text-text-muted">
@@ -45,7 +45,11 @@ export default async function HomePage(): Promise<ReactElement> {
               </p>
             </div>
             {/* A native GET form, so search works in the URL and without JavaScript. */}
-            <SearchBar className="max-w-xl" />
+            <SearchBar
+              id="home-search"
+              ariaLabel="Search the marketplace"
+              className="max-w-xl"
+            />
           </CardBody>
         </Card>
       </section>
@@ -92,9 +96,10 @@ export default async function HomePage(): Promise<ReactElement> {
                   priceCents: product.priceCents,
                   averageRating: product.averageRating,
                   ratingCount: product.ratingCount,
-                  // The read selects the leading photo's URL only; the card falls back to the
-                  // product title for alt text when no image description is supplied.
+                  // The seller-authored alt text travels from the read with the photo; the card
+                  // falls back to the product title only when the seller wrote none.
                   imageUrl: product.primaryImageUrl,
+                  imageAlt: product.primaryImageAlt,
                   inStock: product.inStock,
                   shopName: product.shop.name,
                 }}
