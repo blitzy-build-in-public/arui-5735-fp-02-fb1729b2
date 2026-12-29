@@ -7,20 +7,32 @@
 // run neither duplicates a row nor overwrites one a user has since edited. Three models carry
 // no natural unique key: a shop may reuse a shipping rate's name once the old rate is
 // archived, and `OrderItem` and `ShopOrderEvent` are identified by nothing but their id — each
-// therefore gets a deterministic explicit id and is upserted on it. Every business timestamp —
+// therefore gets a deterministic explicit id and is upserted on it. Two writes are conditional
+// rather than blind, and each compares the stored value before writing: a product's rating
+// aggregate, and the administrator's password hash, which is replaced only when the supplied
+// ADMIN_PASSWORD does not verify against the stored one. Every business timestamp —
 // placedAt, shippedAt, deliveredAt, publishedAt, event and review times, and each row's
 // createdAt — is derived from SEED_BASE rather than read from the clock, so two runs write the
 // same dataset; Prisma still stamps `updatedAt` itself, and nothing here rewrites a row on a
 // second run, so those columns do not move either.
 //
-// This script is deliberately self-contained: it imports nothing from `src/`, whose
-// `src/lib/env.ts` throws at import unless every Stripe, Cloudinary and next-auth variable is
-// set. It does not import the test placeholder environment either: that module fills
-// DATABASE_URL with a local placeholder when it is unset, which would hide a missing
-// DATABASE_URL instead of failing fast on it.
+// This script imports only pure leaves under `src/`: `src/lib/validations/auth.ts` for the
+// email rule and `src/server/products/variants.ts` for the canonical option key. Neither reads
+// `src/lib/env.ts`, which throws at import unless every Stripe, Cloudinary and next-auth
+// variable is set. `tests/support/test-env.ts` — the placeholder environment the test suites
+// load as a Vitest setup file — is sourced once `assertDatabaseUrl()` has passed, so a run
+// still fails fast on a missing DATABASE_URL instead of having that module fill it in, while
+// the remaining variables the application's modules expect are present for anything this
+// script loads afterwards.
 
 import { PrismaClient, type Prisma } from '@prisma/client';
-import { hash } from 'bcryptjs';
+import { compare, hash } from 'bcryptjs';
+
+// File-relative rather than through the `@/` alias: this script is run by `tsx` outside the
+// Next.js and Vitest module graphs, where the alias resolves only when the working directory
+// happens to sit under the repository's tsconfig.
+import { emailSchema } from '../src/lib/validations/auth';
+import { canonicalOptionKey } from '../src/server/products/variants';
 
 /** The fixed instant every seeded timestamp is derived from. */
 const SEED_BASE = new Date('2026-11-01T12:00:00.000Z');
@@ -225,8 +237,8 @@ const skuToken = (value: string): string =>
     .join('-');
 
 /**
- * Reads one option value by its declared name, failing loudly on a blank or missing one
- * rather than serializing an empty value into an option key that no other code could match.
+ * Reads one option value by its declared name for the label and the SKU, failing loudly on a
+ * blank or missing one rather than writing a row no other code could match.
  */
 function readOptionValue(
   optionNames: readonly string[],
@@ -246,23 +258,6 @@ function readOptionValue(
     );
   }
   return trimmed;
-}
-
-/**
- * Serializes one option combination into the canonical `name=value|name=value` key, in the
- * order the product declares its option names. This mirrors `canonicalOptionKey` in
- * `src/server/products/variants.ts`, which owns the format for every other writer: only the
- * key is lower-cased, so the label and the stored options keep the seller's casing.
- */
-function canonicalOptionKey(
-  optionNames: readonly string[],
-  options: VariantOptionValues,
-): string {
-  const pairs = optionNames.map((name) => {
-    const value = readOptionValue(optionNames, options, name);
-    return `${name.trim().toLowerCase()}=${value.toLowerCase()}`;
-  });
-  return pairs.join('|');
 }
 
 /** The buyer-facing label of one combination: its values in declared order, joined by ' / '. */
@@ -704,6 +699,16 @@ function assertDatabaseUrl(): void {
  * when both are present, because a default administrator password shipped in the repository
  * would be a published credential; the password is kept verbatim, since a real one may
  * contain spaces.
+ *
+ * The address is checked with `emailSchema`, the rule the sign-in form parses with, and the
+ * value that rule returns is the one stored — trimmed and lowercased — so a seeded
+ * administrator is always an account whose credentials sign-in can find. A value that rule
+ * refuses fails the run here rather than writing an administrator nobody can sign in as; the
+ * message names the variable and never echoes its value.
+ *
+ * Both variables are read straight from `process.env` rather than through `src/lib/env.ts`,
+ * which throws at import unless every Stripe, Cloudinary and next-auth variable is set: this
+ * script has to run with `DATABASE_URL` alone.
  */
 function readAdminCredentials(): { email: string; password: string } | null {
   const email = (process.env.ADMIN_EMAIL ?? '').trim();
@@ -711,7 +716,13 @@ function readAdminCredentials(): { email: string; password: string } | null {
   if (email === '' || password.trim() === '') {
     return null;
   }
-  return { email, password };
+  const parsed = emailSchema.safeParse(email);
+  if (!parsed.success) {
+    throw new Error(
+      'prisma/seed.ts: ADMIN_EMAIL must be a valid email address — supply a valid address, or unset ADMIN_EMAIL and ADMIN_PASSWORD to skip the administrator.',
+    );
+  }
+  return { email: parsed.data, password };
 }
 
 /** Writes the commission setting every checkout reads; without it no order can be priced. */
@@ -748,6 +759,11 @@ async function seedCategories(tx: Prisma.TransactionClient): Promise<Map<string,
 /**
  * Writes the three demo accounts and, when the environment supplies both variables, the
  * administrator. Returns the ids by email.
+ *
+ * The administrator's row must end up an `ADMIN` whose stored hash verifies against the
+ * supplied password, which is what `printSummary` reports; an address already held by another
+ * role is refused rather than promoted, and an `ADMIN` row is rewired to the supplied password
+ * when the stored hash no longer matches it.
  */
 async function seedUsers(
   tx: Prisma.TransactionClient,
@@ -774,6 +790,8 @@ async function seedUsers(
   }
 
   if (admin !== null && adminPasswordHash !== null) {
+    // The upsert keeps an existing row as it stands and reads back the two values that decide
+    // whether that row can be the administrator this run reports: the role and the stored hash.
     const row = await tx.user.upsert({
       where: { email: admin.email },
       create: {
@@ -784,8 +802,29 @@ async function seedUsers(
         createdAt: SEED_BASE,
       },
       update: {},
-      select: { id: true },
+      select: { id: true, role: true, passwordHash: true },
     });
+
+    // Taking over an account that belongs to a buyer or a seller would hand the environment's
+    // holder that person's orders, shop and reviews, so the run stops instead: failing here
+    // rolls the whole transaction back rather than leaving a summary that calls it the
+    // administrator while the row is not one.
+    if (row.role !== 'ADMIN') {
+      throw new Error(
+        `prisma/seed.ts: ADMIN_EMAIL ${admin.email} already belongs to a ${row.role} account — supply an ADMIN_EMAIL that is not in use, or change the role of that account first.`,
+      );
+    }
+
+    // An existing administrator's stored hash is replaced only when it does not verify against
+    // the password the environment supplies, so a rotated ADMIN_PASSWORD still signs in while a
+    // second run with the same one rewrites nothing.
+    if (!(await compare(admin.password, row.passwordHash))) {
+      await tx.user.update({
+        where: { id: row.id },
+        data: { passwordHash: adminPasswordHash },
+      });
+    }
+
     ids.set(admin.email, row.id);
   }
 
@@ -1338,9 +1377,10 @@ async function collectSummary(tx: Prisma.TransactionClient): Promise<SeedSummary
 }
 
 /**
- * Prints what the run left in the database plus the demo sign-in details. The administrator's
- * email is reported but never its password: that value belongs to the environment, not to a
- * log line.
+ * Prints what the run left in the database plus the demo sign-in addresses. Neither the demo
+ * password nor the administrator's password appears in the log — a log line carries identifiers,
+ * codes and amounts, never a credential — so the shared demo password is left to README.md's
+ * seeded-accounts section and the administrator's to the environment that supplied it.
  */
 function printSummary(summary: SeedSummary, adminEmail: string | null): void {
   const administrator =
@@ -1358,7 +1398,8 @@ function printSummary(summary: SeedSummary, adminEmail: string | null): void {
       `  platform settings: ${summary.platformSettings} (${PLATFORM_FEE_KEY} = ${PLATFORM_FEE_BPS})`,
       `  orders: ${summary.orders} — shop orders ${summary.shopOrders}, items ${summary.orderItems}, events ${summary.shopOrderEvents}, transfers ${summary.sellerTransfers}`,
       `  reviews: ${summary.reviews}`,
-      `  demo sign-in: seller1@example.com, seller2@example.com, buyer@example.com — password ${DEMO_PASSWORD}`,
+      `  demo sign-in: seller1@example.com, seller2@example.com, buyer@example.com`,
+      `  demo password: see README.md's seeded-accounts section`,
       `  administrator: ${administrator}`,
     ].join('\n'),
   );
@@ -1378,6 +1419,13 @@ async function disconnect(): Promise<void> {
 
 async function main(): Promise<void> {
   assertDatabaseUrl();
+
+  // Sourced here rather than imported at the top, so the guard above still sees a missing
+  // DATABASE_URL: this module fills it with a local placeholder when it is unset. Every other
+  // variable is filled the same way — only where nothing supplied it — so a real `.env` passes
+  // through untouched, and the administrator stays gated because this module leaves
+  // ADMIN_EMAIL and ADMIN_PASSWORD alone.
+  await import('../tests/support/test-env');
 
   // One hash for the three demo accounts, which share a password: bcrypt at cost 10 costs
   // roughly 100 ms per call. The administrator's environment-supplied password is hashed

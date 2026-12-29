@@ -38,6 +38,16 @@ export const SEARCH_PAGE_SIZE = 24;
 /** Maximum number of photos a single product may carry. */
 export const MAX_PRODUCT_IMAGES = 8;
 
+/** Maximum number of variants a single product may carry. */
+export const MAX_PRODUCT_VARIANTS = 100;
+
+/**
+ * Maximum number of option names a single product may declare (for example size, colour and
+ * finish). Every declared name multiplies the variant matrix, so this and
+ * `MAX_PRODUCT_VARIANTS` keep the matrix, and the transaction that writes it, bounded.
+ */
+export const MAX_PRODUCT_OPTION_NAMES = 3;
+
 /**
  * Application cap on one uploaded image, in bytes (8 MB). Cloudinary enforces no per-preset byte
  * cap, so the uploader and the product save action enforce this limit themselves.

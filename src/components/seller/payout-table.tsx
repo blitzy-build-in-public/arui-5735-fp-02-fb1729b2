@@ -104,7 +104,7 @@ export function PayoutTable({ payouts, className }: PayoutTableProps): ReactElem
               </Td>
               <Td>
                 {payout.stripeTransferId ? (
-                  <span className="font-mono text-sm">{payout.stripeTransferId}</span>
+                  <span className="text-sm">{payout.stripeTransferId}</span>
                 ) : (
                   PLACEHOLDER
                 )}

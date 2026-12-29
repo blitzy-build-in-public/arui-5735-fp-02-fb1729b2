@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
-import { ALLOWED_IMAGE_FORMATS, MAX_PRODUCT_IMAGES, MAX_UPLOAD_BYTES } from '@/lib/constants';
+import {
+  ALLOWED_IMAGE_FORMATS,
+  MAX_PRODUCT_IMAGES,
+  MAX_PRODUCT_OPTION_NAMES,
+  MAX_PRODUCT_VARIANTS,
+  MAX_UPLOAD_BYTES,
+} from '@/lib/constants';
 import { parsePriceToCents } from '@/lib/money';
 
 /**
@@ -158,8 +164,15 @@ export const productFormSchema = z
     priceCents: priceCentsSchema,
     optionNames: z
       .array(z.string().trim().min(1).max(40))
+      .max(
+        MAX_PRODUCT_OPTION_NAMES,
+        `A product can declare at most ${MAX_PRODUCT_OPTION_NAMES} options.`,
+      )
       .refine((names) => new Set(names).size === names.length, 'Option names must be unique'),
-    variants: z.array(productVariantSchema).min(1),
+    variants: z
+      .array(productVariantSchema)
+      .min(1)
+      .max(MAX_PRODUCT_VARIANTS, `A product can have at most ${MAX_PRODUCT_VARIANTS} variants.`),
     images: z.array(productImageSchema).max(MAX_PRODUCT_IMAGES),
     shippingRateIds: z.array(z.string().min(1)),
   })

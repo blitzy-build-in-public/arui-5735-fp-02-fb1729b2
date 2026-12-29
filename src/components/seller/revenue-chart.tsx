@@ -91,6 +91,9 @@ export function RevenueChart({ data, days, className }: RevenueChartProps): Reac
         The chart therefore inherits its colour from theme utilities and each series paints with
         `currentColor`: the container supplies the hairline border token for the grid, each axis
         carries the muted text token for its ticks and the bar carries the brand token.
+        The hover cursor is a Recharts-painted SVG rectangle: `fill: 'currentColor'` replaces the
+        library's own `#ccc` default, and its tint is named through a Tailwind token utility class
+        on the cursor shape (`fill-border/10`) instead of a literal opacity value.
       */}
       <div className="h-64 w-full text-border" aria-hidden="true">
         <ResponsiveContainer width="100%" height="100%">
@@ -115,14 +118,14 @@ export function RevenueChart({ data, days, className }: RevenueChartProps): Reac
             <Tooltip
               formatter={formatRevenueValue}
               labelFormatter={formatTooltipLabel}
-              cursor={{ fill: 'currentColor', fillOpacity: 0.08 }}
+              cursor={{ fill: 'currentColor', className: 'fill-border/10', stroke: 'none' }}
               wrapperClassName="text-text"
             />
             <Bar
               dataKey="revenueCents"
               name="Revenue"
               fill="currentColor"
-              radius={4}
+              radius={0}
               className="text-brand-600"
             />
           </BarChart>

@@ -333,6 +333,168 @@ function fieldErrorsForUniqueViolation(error: unknown): ProductFieldErrors | nul
 // Saving a product
 // ---------------------------------------------------------------------------
 
+/** One submitted photo, normalized into the row shape both save paths write. */
+interface PreparedImage {
+  publicId: string;
+  url: string;
+  width: number | null;
+  height: number | null;
+  position: number;
+  altText: string | null;
+}
+
+/** The stored photo fields reconciliation compares a submission against. */
+interface ExistingImageRow {
+  publicId: string;
+  position: number;
+  altText: string | null;
+}
+
+/** The per-variant columns both the create and the update path write. */
+interface VariantWriteFields {
+  label: string;
+  options: Prisma.InputJsonValue;
+  priceCents: number;
+  stock: number;
+  sku: string | null;
+}
+
+/** Maps one built variant onto the writable columns of a `ProductVariant` row. */
+function variantFields(variant: BuiltVariant): VariantWriteFields {
+  return {
+    label: variant.label,
+    options: variant.options as Prisma.InputJsonValue,
+    priceCents: variant.priceCents,
+    stock: variant.stock,
+    sku: variant.sku,
+  };
+}
+
+/**
+ * Brings a product's photo rows in line with the submitted set and returns the
+ * public ids that are no longer referenced, for the caller to destroy after commit.
+ *
+ * Photos are reconciled by diff rather than deleted and recreated: `publicId` is
+ * globally unique, so a recreate inside one transaction can collide with the row it
+ * has just removed. New photos go in with one `createMany`, and a stored row is
+ * updated only when its `position` or `altText` actually changed, so an unchanged
+ * photo costs no write while the transaction holds the instance's only pooled
+ * connection.
+ */
+async function reconcileImages(
+  tx: Prisma.TransactionClient,
+  productId: string,
+  images: readonly PreparedImage[],
+  existingImages: readonly ExistingImageRow[],
+): Promise<string[]> {
+  const submittedPublicIds = new Set(images.map((image) => image.publicId));
+  const existingByPublicId = new Map(
+    existingImages.map((image) => [image.publicId, image] as const),
+  );
+  const removedPublicIds = existingImages
+    .map((image) => image.publicId)
+    .filter((publicId) => !submittedPublicIds.has(publicId));
+  if (removedPublicIds.length > 0) {
+    await tx.productImage.deleteMany({
+      where: { productId, publicId: { in: removedPublicIds } },
+    });
+  }
+
+  const created: PreparedImage[] = [];
+  const changed: PreparedImage[] = [];
+  for (const image of images) {
+    const current = existingByPublicId.get(image.publicId);
+    if (current === undefined) {
+      created.push(image);
+    } else if (current.position !== image.position || current.altText !== image.altText) {
+      changed.push(image);
+    }
+  }
+
+  if (created.length > 0) {
+    await tx.productImage.createMany({
+      data: created.map((image) => ({ productId, ...image })),
+    });
+  }
+
+  for (const image of changed) {
+    await tx.productImage.updateMany({
+      where: { productId, publicId: image.publicId },
+      data: { position: image.position, altText: image.altText },
+    });
+  }
+
+  return removedPublicIds;
+}
+
+/**
+ * Upserts each submitted variant on its canonical key and removes the variants the
+ * seller dropped.
+ *
+ * The upsert keeps a variant's row id — and with it every cart line pointing at it
+ * — while picking up the seller's new price, stock and label. The submitted matrix
+ * is bounded by `MAX_PRODUCT_VARIANTS`, so the rows written here are few.
+ */
+async function upsertVariants(
+  tx: Prisma.TransactionClient,
+  productId: string,
+  builtVariants: readonly BuiltVariant[],
+  existingOptionKeys: readonly string[],
+): Promise<void> {
+  for (const variant of builtVariants) {
+    const fields = variantFields(variant);
+    await tx.productVariant.upsert({
+      where: { productId_optionKey: { productId, optionKey: variant.optionKey } },
+      create: { productId, optionKey: variant.optionKey, ...fields },
+      update: fields,
+    });
+  }
+
+  const keptOptionKeys = builtVariants.map((variant) => variant.optionKey);
+  const keptKeySet = new Set(keptOptionKeys);
+  const hasRemovedVariant = existingOptionKeys.some((optionKey) => !keptKeySet.has(optionKey));
+  if (!hasRemovedVariant) {
+    return;
+  }
+
+  // `OrderItem.variantId` is a loose reference with no foreign key, so purchase
+  // history survives the removal; `CartItem.variantId` is a real foreign key
+  // declared `onDelete: Cascade`, so a removed variant also leaves open carts.
+  // The catch keeps a schema that switched that link to Restrict from surfacing
+  // a raw Prisma failure: the save rolls back and the seller is told to retry.
+  try {
+    await tx.productVariant.deleteMany({
+      where: { productId, optionKey: { notIn: keptOptionKeys } },
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      throw new VariantInCartError();
+    }
+    throw error;
+  }
+}
+
+/**
+ * Replaces a product's shipping-rate links wholesale; the link table has no state of its own.
+ *
+ * Each link carries the shop id its composite foreign keys reconcile: `(productId, shopId)`
+ * must name this shop's own product and `(shippingRateId, shopId)` this shop's own rate, so
+ * the database refuses a link to another shop's rate rather than trusting the caller.
+ */
+async function replaceShippingRateLinks(
+  tx: Prisma.TransactionClient,
+  productId: string,
+  shopId: string,
+  shippingRateIds: readonly string[],
+): Promise<void> {
+  await tx.productShippingRate.deleteMany({ where: { productId } });
+  if (shippingRateIds.length > 0) {
+    await tx.productShippingRate.createMany({
+      data: shippingRateIds.map((shippingRateId) => ({ productId, shippingRateId, shopId })),
+    });
+  }
+}
+
 /**
  * Creates a product, or updates one belonging to `shopId`, with its photos,
  * variants and shipping-rate links in one transaction.
@@ -386,7 +548,7 @@ export async function saveProduct(
     return { ok: false, fieldErrors: { categoryId: [UNKNOWN_CATEGORY_MESSAGE] } };
   }
 
-  const images = input.images.map((image, index) => ({
+  const images: PreparedImage[] = input.images.map((image, index) => ({
     publicId: image.publicId,
     url: image.url,
     width: image.width ?? null,
@@ -404,6 +566,8 @@ export async function saveProduct(
     saved = await prisma.$transaction(async (tx): Promise<SavedProduct> => {
       if (productId === undefined) {
         const slug = await uniqueProductSlug(tx, input.title);
+        // One INSERT per relation through nested `createMany`, rather than one per
+        // row inside a transaction that holds the instance's only pooled connection.
         return tx.product.create({
           data: {
             shopId,
@@ -415,20 +579,23 @@ export async function saveProduct(
             currency: 'USD',
             status: ProductStatus.DRAFT,
             optionNames: input.optionNames,
-            images: { create: images },
+            images: images.length > 0 ? { createMany: { data: images } } : undefined,
             variants: {
-              create: builtVariants.map((variant) => ({
-                optionKey: variant.optionKey,
-                label: variant.label,
-                options: variant.options as Prisma.InputJsonValue,
-                priceCents: variant.priceCents,
-                stock: variant.stock,
-                sku: variant.sku,
-              })),
+              createMany: {
+                data: builtVariants.map((variant) => ({
+                  optionKey: variant.optionKey,
+                  ...variantFields(variant),
+                })),
+              },
             },
-            shippingRates: {
-              create: shippingRateIds.map((shippingRateId) => ({ shippingRateId })),
-            },
+            shippingRates:
+              shippingRateIds.length > 0
+                ? {
+                    createMany: {
+                      data: shippingRateIds.map((shippingRateId) => ({ shippingRateId })),
+                    },
+                  }
+                : undefined,
           },
           select: { id: true, slug: true, status: true },
         });
@@ -443,7 +610,7 @@ export async function saveProduct(
           slug: true,
           publishedAt: true,
           status: true,
-          images: { select: { publicId: true } },
+          images: { select: { publicId: true, position: true, altText: true } },
           variants: { select: { optionKey: true } },
         },
       });
@@ -465,83 +632,14 @@ export async function saveProduct(
         throw new OwnershipError(NOT_FOUND_MESSAGE);
       }
 
-      // Photos are reconciled by diff rather than deleted and recreated: `publicId`
-      // is globally unique, so a recreate inside one transaction can collide with the
-      // row it has just removed.
-      const submittedPublicIds = new Set(images.map((image) => image.publicId));
-      const existingPublicIds = new Set(existing.images.map((image) => image.publicId));
-      removedPublicIds = existing.images
-        .map((image) => image.publicId)
-        .filter((publicId) => !submittedPublicIds.has(publicId));
-      if (removedPublicIds.length > 0) {
-        await tx.productImage.deleteMany({
-          where: { productId, publicId: { in: removedPublicIds } },
-        });
-      }
-
-      for (const image of images) {
-        if (existingPublicIds.has(image.publicId)) {
-          await tx.productImage.updateMany({
-            where: { productId, publicId: image.publicId },
-            data: { position: image.position, altText: image.altText },
-          });
-        } else {
-          await tx.productImage.create({ data: { productId, ...image } });
-        }
-      }
-
-      // Variants are upserted on their canonical key, so an edit keeps a variant's
-      // row id (and with it every cart line pointing at it) while picking up the
-      // seller's new price, stock and label.
-      for (const variant of builtVariants) {
-        const fields = {
-          label: variant.label,
-          options: variant.options as Prisma.InputJsonValue,
-          priceCents: variant.priceCents,
-          stock: variant.stock,
-          sku: variant.sku,
-        };
-        await tx.productVariant.upsert({
-          where: { productId_optionKey: { productId, optionKey: variant.optionKey } },
-          create: { productId, optionKey: variant.optionKey, ...fields },
-          update: fields,
-        });
-      }
-
-      const keptOptionKeys = builtVariants.map((variant) => variant.optionKey);
-      const keptKeySet = new Set(keptOptionKeys);
-      const hasRemovedVariant = existing.variants.some(
-        (variant) => !keptKeySet.has(variant.optionKey),
+      removedPublicIds = await reconcileImages(tx, productId, images, existing.images);
+      await upsertVariants(
+        tx,
+        productId,
+        builtVariants,
+        existing.variants.map((variant) => variant.optionKey),
       );
-      if (hasRemovedVariant) {
-        // `OrderItem.variantId` is a loose reference with no foreign key, so purchase
-        // history survives the removal; `CartItem.variantId` is a real foreign key
-        // declared `onDelete: Cascade`, so a removed variant also leaves open carts.
-        // The catch keeps a schema that switched that link to Restrict from surfacing
-        // a raw Prisma failure: the save rolls back and the seller is told to retry.
-        try {
-          await tx.productVariant.deleteMany({
-            where: { productId, optionKey: { notIn: keptOptionKeys } },
-          });
-        } catch (error) {
-          if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
-            throw new VariantInCartError();
-          }
-          throw error;
-        }
-      }
-
-      // The link table has no state of its own, so it is replaced wholesale.
-      await tx.productShippingRate.deleteMany({ where: { productId } });
-      if (shippingRateIds.length > 0) {
-        await tx.productShippingRate.createMany({
-          data: shippingRateIds.map((shippingRateId) => ({
-            productId,
-            shippingRateId,
-            shopId,
-          })),
-        });
-      }
+      await replaceShippingRateLinks(tx, productId, shopId, shippingRateIds);
 
       return { id: existing.id, slug: existing.slug, status: existing.status };
     });

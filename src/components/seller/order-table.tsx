@@ -8,18 +8,23 @@ import { formatDate } from '@/lib/format';
 import { formatCents } from '@/lib/money';
 
 /**
- * Props of {@link OrderTable}: the shop's order rows as the seller orders query returns them, plus
- * a caller class merged onto the rendered element.
+ * Props of {@link OrderTable}: the persisted shop-order fields the seller orders query returns,
+ * plus a caller class merged onto the rendered element.
+ *
+ * Every field comes from the `ShopOrder` row that query returns — its own columns and its
+ * `_count.items` total — never from the parent `Order`, so the placed instant is nullable and the
+ * recipient is the shipping-snapshot `shipToName`. Money arrives as the persisted cents columns, so
+ * nothing is recomputed here.
  */
 export type OrderTableProps = {
   orders: {
     id: string;
-    orderNumber?: string | null;
-    placedAt: string | Date;
+    placedAt: string | Date | null;
     status: string;
     itemCount: number;
-    amountCents: number;
-    buyerName?: string | null;
+    subtotalCents: number;
+    shippingCents: number;
+    shipToName: string;
   }[];
   className?: string;
 };
@@ -53,24 +58,25 @@ const EM_DASH = '\u2014';
 const ORDER_LINK_CLASSES =
   'rounded text-brand-700 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface';
 
-/** The order reference to show: the order number when present, otherwise a short id. */
+/** The order reference to show: the short shop-order id, which is all the row carries. */
 function orderReference(order: OrderRow): string {
-  const orderNumber = order.orderNumber?.trim();
-  return orderNumber ? orderNumber : order.id.slice(0, 8);
+  return order.id.slice(0, 8);
 }
 
-/** The buyer name, or the em dash when the row carries none. */
-function buyerLabel(order: OrderRow): string {
-  const buyerName = order.buyerName?.trim();
-  return buyerName ? buyerName : EM_DASH;
+/** The shipping-snapshot recipient name, or the em dash when the row carries none. */
+function recipientLabel(order: OrderRow): string {
+  const shipToName = order.shipToName.trim();
+  return shipToName ? shipToName : EM_DASH;
 }
 
 /**
  * Renders the signed-in seller's shop orders as a table: each row links to that order's
- * fulfilment page and carries the placed date, buyer, item count, amount and status badge.
+ * fulfilment page and carries the placed date, the shipping recipient, item count, the persisted
+ * subtotal and shipping figures and the status badge.
  *
  * Purely presentational and server-rendered: the caller's query already scopes rows to the
- * seller's own shop, and paging, sorting and filtering belong to the page's `Pagination`.
+ * seller's own shop, and paging, sorting and filtering belong to the page's `Pagination`. Money is
+ * formatted from the persisted cents columns and never computed here.
  */
 export function OrderTable({ orders, className }: OrderTableProps): ReactElement {
   if (orders.length === 0) {
@@ -89,12 +95,15 @@ export function OrderTable({ orders, className }: OrderTableProps): ReactElement
         <Tr>
           <Th scope="col">Order</Th>
           <Th scope="col">Placed</Th>
-          <Th scope="col">Buyer</Th>
+          <Th scope="col">Ship to</Th>
           <Th scope="col" className="text-right">
             Items
           </Th>
           <Th scope="col" className="text-right">
-            Amount
+            Subtotal
+          </Th>
+          <Th scope="col" className="text-right">
+            Shipping
           </Th>
           <Th scope="col">Status</Th>
         </Tr>
@@ -103,6 +112,7 @@ export function OrderTable({ orders, className }: OrderTableProps): ReactElement
         {orders.map((order) => {
           const tone = ORDER_STATUS_TONE[order.status] ?? 'neutral';
           const label = ORDER_STATUS_LABEL[order.status] ?? order.status;
+          const placed = order.placedAt === null ? EM_DASH : formatDate(order.placedAt);
 
           return (
             <Tr key={order.id}>
@@ -111,11 +121,14 @@ export function OrderTable({ orders, className }: OrderTableProps): ReactElement
                   {orderReference(order)}
                 </Link>
               </Td>
-              <Td className="whitespace-nowrap">{formatDate(order.placedAt)}</Td>
-              <Td>{buyerLabel(order)}</Td>
+              <Td className="whitespace-nowrap">{placed}</Td>
+              <Td>{recipientLabel(order)}</Td>
               <Td className="text-right tabular-nums">{order.itemCount}</Td>
               <Td className="whitespace-nowrap text-right tabular-nums">
-                {formatCents(order.amountCents)}
+                {formatCents(order.subtotalCents)}
+              </Td>
+              <Td className="whitespace-nowrap text-right tabular-nums">
+                {formatCents(order.shippingCents)}
               </Td>
               <Td>
                 <Badge tone={tone}>{label}</Badge>
