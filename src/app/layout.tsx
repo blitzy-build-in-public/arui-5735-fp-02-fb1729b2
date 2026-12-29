@@ -3,6 +3,7 @@
  */
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import { getServerSession } from 'next-auth';
 
 // The design tokens: `tailwind.config.ts` wraps every colour token around the
 // `--color-*` custom properties declared in `globals.css`, and Next.js serves a
@@ -11,10 +12,15 @@ import type { ReactNode } from 'react';
 // undefined value in the browser.
 import './globals.css';
 
-// Site chrome: the footer is a Server Component with no session dependency, so the layout composes
-// it directly and stays a Server Component itself. Its position after `{children}` inside the
-// body's `flex min-h-screen flex-col` column puts it in the tab order after the page's controls.
+// Site chrome. The layout composes the header, the route output and the footer inside the session
+// provider, in that order, so the header's controls sit above every page and the footer stays in
+// the tab order after the page's own controls.
+import { SessionProvider } from '@/components/layout/session-provider';
 import { SiteFooter } from '@/components/layout/site-footer';
+import { SiteHeader } from '@/components/layout/site-header';
+import { authOptions } from '@/server/auth/auth-options';
+import { getCurrentUser } from '@/server/auth/session';
+import { getCart } from '@/server/cart/queries';
 
 /** Props of the root layout: the matched route's rendered output arrives as `children`. */
 export type RootLayoutProps = {
@@ -40,12 +46,43 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({ children }: RootLayoutProps): JSX.Element {
+/**
+ * Renders the document shell around every route: the session provider seeded with the server-read
+ * session, the site header, the route's own output and the site footer.
+ *
+ * The layout stays a Server Component and resolves the header's three inputs itself, so the two
+ * client modules it mounts fetch nothing: `session` seeds next-auth's client provider (no client
+ * request and no signed-in flicker), and the cart count and shop flag reach the header as props
+ * read through the domain modules — this layer reads no Prisma model directly.
+ *
+ * `{children}` is deliberately not wrapped in a `<main>` landmark: every page renders its own, so a
+ * landmark here would nest one inside the other.
+ */
+export default async function RootLayout({ children }: RootLayoutProps): Promise<JSX.Element> {
+  const session = await getServerSession(authOptions);
+  const userId = session?.user?.id ?? null;
+
+  // Whether the viewer owns a shop is read from the `User` row rather than from the token: the
+  // `jwt` callback copies the role claim once at sign-in, so a buyer who has just created a shop
+  // would otherwise see no seller entry until their next sign-in, and a seller whose shop is gone
+  // would keep seeing one. A guest has no row to read, so that query is skipped. `getCart` is
+  // handed the owner already resolved above — a user id selects that user's cart and `null` the
+  // guest cart named by the request cookie — so the cart read resolves no session of its own.
+  const [viewer, cart] = await Promise.all([
+    userId === null ? Promise.resolve(null) : getCurrentUser(),
+    getCart(userId),
+  ]);
+
+  const hasShop = viewer !== null && viewer.shop !== null;
+
   return (
     <html lang="en">
       <body className="flex min-h-screen flex-col bg-surface font-sans text-text">
-        {children}
-        <SiteFooter />
+        <SessionProvider session={session}>
+          <SiteHeader cartCount={cart.itemCount} hasShop={hasShop} />
+          {children}
+          <SiteFooter />
+        </SessionProvider>
       </body>
     </html>
   );

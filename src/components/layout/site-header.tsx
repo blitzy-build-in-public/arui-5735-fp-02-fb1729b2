@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { FocusEvent as ReactFocusEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import Link from 'next/link';
 import { ShoppingCart, Store } from 'lucide-react';
 import { signOut, useSession } from 'next-auth/react';
@@ -11,8 +11,11 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 
-/** Props of {@link SiteHeader}: the server-read cart count and a class override merged last. */
-export type SiteHeaderProps = { cartCount?: number; className?: string };
+/**
+ * Props of {@link SiteHeader}: the cart count and the shop flag the root layout reads server-side,
+ * and a class override merged last.
+ */
+export type SiteHeaderProps = { cartCount?: number; hasShop?: boolean; className?: string };
 
 /** Focus ring shared by every navigation link in the header, on the brand focus token. */
 const FOCUS_RING_CLASSES = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600';
@@ -27,11 +30,19 @@ const MENU_ITEM_CLASSES =
  *
  * A Client Component because the account menu holds open/closed state and the sign-out control is
  * an event handler calling next-auth's `signOut`. It fetches nothing: the signed-in user arrives
- * through `useSession()` from the provider the root layout renders above it, and `cartCount` is a
- * prop the layout reads server-side. The menu closes whenever one of its own entries activates;
- * this component reads no router hook, since nothing else in it navigates.
+ * through `useSession()` from the provider the root layout renders above it, while `cartCount` and
+ * `hasShop` are props the layout reads server-side on every request.
+ *
+ * The seller entry follows `hasShop` rather than the session's role claim: `jwt` copies `role` into
+ * the token once at sign-in, so a buyer who has just created a shop would see no seller entry until
+ * their next sign-in and a demoted seller would keep seeing one. An administrator is shown the
+ * entry without owning a shop, so a role of `ADMIN` admits it either way.
+ *
+ * The menu closes on Escape, on a pointerdown outside it, when one of its own entries activates and
+ * as soon as keyboard focus leaves the account landmark — tabbing past the last entry included.
+ * This component reads no router hook, since nothing else in it navigates.
  */
-export function SiteHeader({ cartCount = 0, className }: SiteHeaderProps) {
+export function SiteHeader({ cartCount = 0, hasShop = false, className }: SiteHeaderProps) {
   const { data: session, status } = useSession();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -42,7 +53,7 @@ export function SiteHeader({ cartCount = 0, className }: SiteHeaderProps) {
   const user = session?.user;
   const isAuthenticated = status === 'authenticated' && user != null;
   const role = user?.role;
-  const canSell = role === 'SELLER' || role === 'ADMIN';
+  const canSell = hasShop || role === 'ADMIN';
   const isAdmin = role === 'ADMIN';
   const displayName = user?.name ?? user?.email ?? 'Account';
 
@@ -105,6 +116,20 @@ export function SiteHeader({ cartCount = 0, className }: SiteHeaderProps) {
     }
   }
 
+  // React maps `onBlur` to the bubbling `focusout` event, so one handler on the account landmark
+  // sees focus leave the trigger or any menu entry. Focus moving between controls inside the
+  // landmark keeps the menu open; focus landing anywhere else — the next tab stop after the last
+  // entry, or nothing at all when the window itself loses focus — closes it, so tabbing past the
+  // list never leaves the menu stranded open over the page's controls.
+  function handleNavBlur(event: ReactFocusEvent<HTMLElement>): void {
+    if (!open) return;
+
+    const nextFocus = event.relatedTarget as Node | null;
+    if (nextFocus === null || !navRef.current?.contains(nextFocus)) {
+      setOpen(false);
+    }
+  }
+
   function handleSignOut(): void {
     setOpen(false);
     void signOut({ callbackUrl: '/' });
@@ -145,7 +170,7 @@ export function SiteHeader({ cartCount = 0, className }: SiteHeaderProps) {
           Start selling
         </Link>
 
-        <nav ref={navRef} aria-label="Account" className="relative">
+        <nav ref={navRef} aria-label="Account" className="relative" onBlur={handleNavBlur}>
           {isAuthenticated ? (
             <>
               <Button

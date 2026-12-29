@@ -1,8 +1,11 @@
 /**
- * `/admin/**` shell: the admin section's navigation and the page container every admin route
- * renders inside. It adds nothing else to the document, because the root layout already supplies
- * the site header, the footer and the session provider — a second header, footer or page heading
- * here would duplicate what each route owns once.
+ * `/admin/**` shell: the admin section's navigation landmark plus the single `<main>` landmark
+ * every admin route renders inside. The root layout supplies the site header, the footer and the
+ * session provider, so this layout adds no header or footer of its own.
+ *
+ * Because `<main>` is owned here, an admin page renders its content inside a `<div>` or a
+ * fragment and adds no second `<main>`, `<header>` or `<footer>`. Each admin page also owns its
+ * `<h1>` page heading: the shell renders none.
  */
 import type { ReactNode } from 'react';
 import { redirect } from 'next/navigation';

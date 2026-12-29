@@ -104,6 +104,18 @@ describe('ShopHeader', () => {
     expect(sources.some((src) => src.includes(LOGO_URL))).toBe(true);
   });
 
+  it('marks the logo decorative so no image repeats the shop name beside the heading', () => {
+    render(<ShopHeader shop={fullShop} rating={{ average: 4.5, count: 12 }} />);
+
+    const logo = Array.from(document.images).find((img) =>
+      (img.getAttribute('src') ?? '').includes(LOGO_URL),
+    );
+
+    expect(logo?.getAttribute('alt')).toBe('');
+    expect(screen.queryByRole('img', { name: /Kiln & Clay/ })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: /Kiln & Clay/ })).toBeInTheDocument();
+  });
+
   it('renders the identity panel when banner, logo, about and rating are all absent', () => {
     render(<ShopHeader shop={minimalShop} />);
 

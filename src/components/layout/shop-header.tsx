@@ -46,7 +46,9 @@ export function ShopHeader({ shop, rating, className }: ShopHeaderProps) {
 
       <Card>
         <CardBody className="flex items-start gap-4">
-          <Avatar src={shop.logoUrl} fallback={shop.name} size="lg" />
+          {/* Decorative: the adjacent heading names the shop, so an empty alt keeps the logo from
+              announcing the name a second time. */}
+          <Avatar src={shop.logoUrl} fallback={shop.name} alt="" size="lg" />
           <div className="min-w-0 space-y-1">
             <h1 className="text-2xl font-semibold text-text">{shop.name}</h1>
             <p className="text-sm text-text-muted">{location}</p>
